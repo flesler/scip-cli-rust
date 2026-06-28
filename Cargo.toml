@@ -26,6 +26,8 @@ tar = "0.4"
 reqwest = { version = "0.12", features = ["blocking", "json"] }
 anyhow = "1.0"
 thiserror = "1.0"
+libc = "0.2"
+hex = "0.4"
 
 [dev-dependencies]
 assert_cmd = "2.0"
