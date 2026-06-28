@@ -45,9 +45,12 @@ Thumbs.db
 
 # Project specific
 TODO.md
-todo.md
 dogfood.md
 
 # Local-only dev scripts (repo-specific smoke harnesses)
 scripts/deep-smoke.sh
 tmp/
+
+# Rust
+/target/
+Cargo.lock

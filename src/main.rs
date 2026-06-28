@@ -1,0 +1,218 @@
+use clap::{Parser, Subcommand};
+use anyhow::Result;
+
+mod symbols;
+mod sql;
+mod debug;
+mod paths;
+mod project;
+mod config;
+mod output;
+mod scope;
+mod targets;
+mod source;
+mod cache;
+mod discover;
+mod queries;
+mod scip_tool;
+mod merge;
+mod indexing;
+mod session;
+mod analyze;
+mod commands;
+
+#[derive(Parser)]
+#[command(name = "scip-cli", version = "2.3.0", author = "Ariel Flesler")]
+#[command(about = "Fast code intelligence via SCIP indexes")]
+#[command(after_help = "AI agents: run 'scip-cli skill' for quick reference")]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Find references to a symbol
+    Refs {
+        /// Symbol name(s)
+        #[arg(required = true)]
+        symbol: Vec<String>,
+        /// Max reference lines (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+        /// Print unique file paths only (one per line, for piping)
+        #[arg(long)]
+        paths_only: bool,
+    },
+    /// Find symbol definition
+    Code {
+        /// Symbol name(s)
+        #[arg(required = true)]
+        symbol: Vec<String>,
+        /// Filter by kind
+        #[arg(long)]
+        kind: Option<String>,
+        /// Max matching symbols (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+        /// Max source lines per definition body (default: 80, use 0 for unlimited)
+        #[arg(long)]
+        max_lines: Option<usize>,
+        /// Show full definition (equivalent to --max-lines 0)
+        #[arg(long)]
+        full: bool,
+        /// Skip first N lines of definition (use with --max-lines for pagination)
+        #[arg(long, default_value = "0")]
+        offset: usize,
+        /// Show only file, line range, and first line (not full body)
+        #[arg(long)]
+        snippet: bool,
+        /// Prefix each line with its line number
+        #[arg(short = 'n', long)]
+        line_numbers: bool,
+    },
+    /// Search symbols by pattern
+    Search {
+        /// Search pattern(s), matched with OR logic
+        #[arg(required = true)]
+        pattern: Vec<String>,
+        /// Filter by kind
+        #[arg(long)]
+        kind: Option<String>,
+        /// Max results (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+        /// Print symbol names only (one per line, for piping)
+        #[arg(long)]
+        names_only: bool,
+        /// Print unique file paths only (one per line, for piping)
+        #[arg(long)]
+        paths_only: bool,
+    },
+    /// List symbols in a file
+    Symbols {
+        /// File path or pattern
+        file: String,
+        /// Max symbols (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+    },
+    /// Find reverse dependencies of a file
+    Rdeps {
+        /// File path or pattern
+        file: String,
+        /// Max importer files (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+    },
+    /// Find outbound dependencies (what a symbol/file calls)
+    Deps {
+        /// Symbol name or file path
+        target: String,
+        /// Max dependencies (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+        /// Print unique file paths only (one per line, for piping)
+        #[arg(long)]
+        paths_only: bool,
+    },
+    /// List members of a class/interface
+    Members {
+        /// Symbol name
+        symbol: String,
+        /// Max members (default: 10)
+        #[arg(long, default_value = "10")]
+        limit: usize,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+        /// Print symbol names only (one per line, for piping)
+        #[arg(long)]
+        names_only: bool,
+    },
+    /// Install or dump the scip-cli SKILL.md
+    Skill {
+        /// Optional file path to write to (creates dirs)
+        path: Option<String>,
+    },
+    /// Run SQL-based analysis (project, file, or symbol)
+    Analyze {
+        /// Omit for project-wide; directory for scoped project + per-file; file or symbol for focused checks
+        target: Option<String>,
+        /// Limit results to a file or directory under the project root
+        #[arg(long)]
+        path: Option<String>,
+        /// Max result rows total (default: 20)
+        #[arg(long, default_value = "20")]
+        limit: usize,
+        /// Include tests/, *.test.*, *.spec.* paths in project-wide analyze (default: skip)
+        #[arg(long)]
+        include_tests: bool,
+        /// Comma-separated check tiers: high, medium, low (or 1/2/3). Default: all
+        #[arg(long)]
+        priority: Option<String>,
+    },
+    /// Force re-indexing of the current project
+    Reindex {
+        /// Index only tsconfig projects under PATH (repeatable; persisted until full reindex)
+        #[arg(long)]
+        path: Vec<String>,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Refs { symbol, limit, path, paths_only } => {
+            commands::refs::main(symbol, limit, path, paths_only)?;
+        }
+        Commands::Code { symbol, kind, limit, path, max_lines, full, offset, snippet, line_numbers } => {
+            commands::code::main(symbol, kind, limit, path, max_lines, full, offset, snippet, line_numbers)?;
+        }
+        Commands::Search { pattern, kind, limit, path, names_only, paths_only } => {
+            commands::search::main(pattern, kind, limit, path, names_only, paths_only)?;
+        }
+        Commands::Symbols { file, limit, path } => {
+            commands::symbols::main(file, limit, path)?;
+        }
+        Commands::Rdeps { file, limit, path } => {
+            commands::rdeps::main(file, limit, path)?;
+        }
+        Commands::Deps { target, limit, path, paths_only } => {
+            commands::deps::main(target, limit, path, paths_only)?;
+        }
+        Commands::Members { symbol, limit, path, names_only } => {
+            commands::members::main(symbol, limit, path, names_only)?;
+        }
+        Commands::Skill { path } => {
+            commands::skill::main(path)?;
+        }
+        Commands::Analyze { target, path, limit, include_tests, priority } => {
+            commands::analyze::main(target, path, limit, include_tests, priority)?;
+        }
+        Commands::Reindex { path } => {
+            commands::reindex::main(path)?;
+        }
+    }
+
+    Ok(())
+}
