@@ -553,6 +553,15 @@ pub fn resolve_document_path(
     }
 }
 
+pub fn get_symbol_by_id(conn: &Connection, symbol_id: i64) -> anyhow::Result<Option<String>> {
+    let row = sql::query_one(
+        conn,
+        "SELECT symbol FROM global_symbols WHERE id = ?",
+        &[&symbol_id as &dyn rusqlite::types::ToSql],
+    )?;
+    Ok(row.and_then(|r| if !r.is_empty() { sql::value_to_string(&r[0]) } else { None }))
+}
+
 pub fn symbol_external_ref_count(conn: &Connection, symbol_id: i64) -> usize {
     let def_row = sql::query_one(
         conn,
@@ -582,4 +591,100 @@ pub fn symbol_external_ref_count(conn: &Connection, symbol_id: i64) -> usize {
     row.and_then(|r| if !r.is_empty() { sql::value_to_i64(&r[0]) } else { None })
         .map(|c| c as usize)
         .unwrap_or(0)
+}
+
+pub fn get_deps_for_symbol(
+    conn: &Connection,
+    symbol_id: i64,
+    limit: Option<usize>,
+) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
+    let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
+    
+    let sql_query = format!(
+        "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, d.relative_path, der.start_line
+         FROM mentions m
+         JOIN chunks c ON m.chunk_id = c.id
+         JOIN documents d ON c.document_id = d.id
+         LEFT JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
+         JOIN global_symbols gs ON m.symbol_id = gs.id
+         WHERE m.role = 0
+           AND c.document_id IN (
+               SELECT document_id FROM defn_enclosing_ranges WHERE symbol_id = ?
+           )
+           AND gs.id != ?
+         ORDER BY d.relative_path, der.start_line
+         {}",
+        limit_clause
+    );
+    
+    let rows = sql::query_all(
+        conn,
+        &sql_query,
+        &[
+            &symbol_id as &dyn rusqlite::types::ToSql,
+            &symbol_id as &dyn rusqlite::types::ToSql,
+        ],
+    )?;
+    
+    let mut results = Vec::new();
+    for row in rows {
+        if row.len() >= 5 {
+            if let (Some(id), Some(sym)) = (
+                sql::value_to_i64(&row[0]),
+                sql::value_to_string(&row[1]),
+            ) {
+                let display = sql::value_to_string(&row[2]);
+                let path = sql::value_to_string(&row[3]);
+                let line = sql::value_to_i64(&row[4]);
+                results.push((id, sym, display, path, line));
+            }
+        }
+    }
+    Ok(results)
+}
+
+pub fn get_deps_for_file(
+    conn: &Connection,
+    file_path: &str,
+    limit: Option<usize>,
+) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
+    let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
+    
+    let sql_query = format!(
+        "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, d.relative_path, der.start_line
+         FROM mentions m
+         JOIN chunks c ON m.chunk_id = c.id
+         JOIN documents d ON c.document_id = d.id
+         LEFT JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
+         JOIN global_symbols gs ON m.symbol_id = gs.id
+         WHERE m.role = 0
+           AND c.document_id IN (
+               SELECT id FROM documents WHERE relative_path = ?
+           )
+         ORDER BY d.relative_path, der.start_line
+         {}",
+        limit_clause
+    );
+    
+    let rows = sql::query_all(
+        conn,
+        &sql_query,
+        &[&file_path as &dyn rusqlite::types::ToSql],
+    )?;
+    
+    let mut results = Vec::new();
+    for row in rows {
+        if row.len() >= 5 {
+            if let (Some(id), Some(sym)) = (
+                sql::value_to_i64(&row[0]),
+                sql::value_to_string(&row[1]),
+            ) {
+                let display = sql::value_to_string(&row[2]);
+                let path = sql::value_to_string(&row[3]);
+                let line = sql::value_to_i64(&row[4]);
+                results.push((id, sym, display, path, line));
+            }
+        }
+    }
+    Ok(results)
 }

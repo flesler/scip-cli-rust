@@ -14,6 +14,12 @@ pub enum SymbolKind {
     Unknown,
 }
 
+impl std::fmt::Display for SymbolKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
 impl SymbolKind {
     pub fn as_str(&self) -> &'static str {
         match self {

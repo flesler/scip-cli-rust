@@ -28,6 +28,7 @@ anyhow = "1.0"
 thiserror = "1.0"
 libc = "0.2"
 hex = "0.4"
+shellexpand = "3.1"
 
 [dev-dependencies]
 assert_cmd = "2.0"

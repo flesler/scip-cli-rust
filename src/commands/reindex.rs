@@ -1,5 +1,16 @@
 use anyhow::Result;
+use crate::indexing;
+use crate::project;
 
-pub fn main(_path: Vec<String>) -> Result<()> {
-    todo!("reindex command not yet implemented")
+pub fn main(path: Vec<String>) -> Result<()> {
+    let (project_root, language) = project::find_project_root_and_language(None)
+        .ok_or_else(|| anyhow::anyhow!("Could not find project root"))?;
+    
+    eprintln!("Reindexing project at {} ({})", project_root.display(), language.as_str());
+    
+    indexing::reindex(&project_root, &path)?;
+    
+    eprintln!("Reindex complete");
+    
+    Ok(())
 }

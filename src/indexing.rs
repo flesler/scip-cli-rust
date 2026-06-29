@@ -650,3 +650,36 @@ pub fn get_db(project_root: Option<&Path>) -> anyhow::Result<Connection> {
     crate::sql::configure_read_connection(&conn);
     Ok(conn)
 }
+
+pub fn reindex(project_root: &Path, _paths: &[String]) -> anyhow::Result<()> {
+    let (root, lang) = crate::project::find_project_root_and_language(Some(project_root))
+        .ok_or_else(|| anyhow::anyhow!("Could not find project root"))?;
+    
+    let cache_dir = cache::get_cache_dir(&root);
+    let _lock = cache::IndexBuildLock::acquire(&cache_dir)?;
+    
+    // Remove existing index
+    let existing_db = cache::find_db(Some(&root));
+    if let Some(db_path) = existing_db {
+        std::fs::remove_file(&db_path).ok();
+    }
+    
+    // Re-index
+    match index_project(&root, lang, &cache_dir, true, true) {
+        Ok((output_db, skipped, total)) => {
+            cache::promote_next_index(&cache_dir)?;
+            log_index_complete(
+                &cache::index_db_path(&cache_dir, false),
+                lang.as_str(),
+                if total > 1 { Some(total) } else { None },
+                skipped,
+            );
+        }
+        Err(e) => {
+            cache::cleanup_in_progress_index(&cache_dir);
+            return Err(e);
+        }
+    }
+    
+    Ok(())
+}
