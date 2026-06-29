@@ -1,6 +1,6 @@
-use anyhow::Result;
-use crate::session;
 use crate::analyze;
+use crate::session;
+use anyhow::Result;
 
 pub fn main(
     target: Option<String>,
@@ -26,7 +26,14 @@ pub fn main(
     });
 
     let sections = if let Some(target) = target {
-        analyze::analyze_target(&db, &target, path_scope, limit, include_tests, priorities.as_deref())?
+        analyze::analyze_target(
+            &db,
+            &target,
+            path_scope,
+            limit,
+            include_tests,
+            priorities.as_deref(),
+        )?
     } else {
         analyze::analyze_project(&db, path_scope, limit, include_tests, priorities.as_deref())?
     };

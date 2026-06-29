@@ -1,17 +1,27 @@
-use anyhow::Result;
-use crate::session;
-use crate::queries;
 use crate::output;
+use crate::queries;
+use crate::session;
 use crate::source;
 use crate::symbols;
+use anyhow::Result;
 
-fn member_source_patterns(member_symbol: &str, short: &str, kind: &symbols::SymbolKind) -> (String, Option<String>) {
+fn member_source_patterns(
+    member_symbol: &str,
+    short: &str,
+    kind: &symbols::SymbolKind,
+) -> (String, Option<String>) {
     let ts_pattern = if member_symbol.contains("<constructor>") {
         r"^\s*constructor\s*\(".to_string()
     } else if member_symbol.contains("<get>") {
-        format!(r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*get\s+{}\s*\(", regex::escape(short))
+        format!(
+            r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*get\s+{}\s*\(",
+            regex::escape(short)
+        )
     } else if member_symbol.contains("<set>") {
-        format!(r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*set\s+{}\s*\(", regex::escape(short))
+        format!(
+            r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*set\s+{}\s*\(",
+            regex::escape(short)
+        )
     } else {
         format!(
             r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*{}\s*\??\s*[:=(]",
@@ -20,9 +30,14 @@ fn member_source_patterns(member_symbol: &str, short: &str, kind: &symbols::Symb
     };
 
     let py_pattern = match kind {
-        symbols::SymbolKind::Method => Some(format!(r"^\s*(?:async\s+)?def\s+{}\s*\(", regex::escape(short))),
+        symbols::SymbolKind::Method => Some(format!(
+            r"^\s*(?:async\s+)?def\s+{}\s*\(",
+            regex::escape(short)
+        )),
         symbols::SymbolKind::Property => Some(format!(r"^\s*{}\s*[=:]", regex::escape(short))),
-        symbols::SymbolKind::Class => Some(format!(r"^\s*class\s+{}\s*[:\(]", regex::escape(short))),
+        symbols::SymbolKind::Class => {
+            Some(format!(r"^\s*class\s+{}\s*[:\(]", regex::escape(short)))
+        }
         _ => None,
     };
 
@@ -56,16 +71,22 @@ pub fn main(symbol: String, limit: usize, path: Option<String>, names_only: bool
     let parent_end = parent_def.as_ref().map(|d| d.2);
 
     let needs_lookup = members.iter().any(|m| m.3.is_none());
-    let source_lines = if needs_lookup && parent_file.is_some() && parent_start.is_some() {
-        let pf = parent_file.as_ref().unwrap();
-        let ps = parent_start.unwrap() as usize;
-        let pe = parent_end.map(|e| e as usize);
-        source::read_source_lines(&project_root, pf, Some(ps), pe)
+    let source_lines = if let (Some(pf), Some(ps)) = (parent_file.as_ref(), parent_start) {
+        if needs_lookup {
+            let ps = ps as usize;
+            let pe = parent_end.map(|e| e as usize);
+            source::read_source_lines(&project_root, pf, Some(ps), pe)
+        } else {
+            None
+        }
     } else {
         None
     };
 
-    let is_python = parent_file.as_ref().map(|f| f.ends_with(".py")).unwrap_or(false);
+    let is_python = parent_file
+        .as_ref()
+        .map(|f| f.ends_with(".py"))
+        .unwrap_or(false);
 
     for (_member_id, member_symbol, _member_name, mut start_line, mut end_line) in members {
         let kind = symbols::infer_kind(&member_symbol);
@@ -73,22 +94,29 @@ pub fn main(symbol: String, limit: usize, path: Option<String>, names_only: bool
 
         if start_line.is_none() {
             if let Some(ref lines) = source_lines {
-                let (ts_pattern, py_pattern) = member_source_patterns(&member_symbol, &short, &kind);
+                let (ts_pattern, py_pattern) =
+                    member_source_patterns(&member_symbol, &short, &kind);
                 let patterns: Vec<String> = if is_python {
                     let mut p = Vec::new();
-                    if let Some(ref py) = py_pattern { p.push(py.clone()); }
+                    if let Some(ref py) = py_pattern {
+                        p.push(py.clone());
+                    }
                     p.push(ts_pattern);
                     p
                 } else {
                     let mut p = vec![ts_pattern];
-                    if let Some(ref py) = py_pattern { p.push(py.clone()); }
+                    if let Some(ref py) = py_pattern {
+                        p.push(py.clone());
+                    }
                     p
                 };
 
                 let ps = parent_start.unwrap();
                 for (i, line) in lines.iter().enumerate() {
                     if patterns.iter().any(|pat| {
-                        regex::Regex::new(pat).map(|re| re.is_match(line)).unwrap_or(false)
+                        regex::Regex::new(pat)
+                            .map(|re| re.is_match(line))
+                            .unwrap_or(false)
                     }) {
                         start_line = Some(ps + i as i64);
                         end_line = start_line;

@@ -52,9 +52,14 @@ fn def_doc_id_from_symbol(conn: &rusqlite::Connection, symbol: &str) -> Option<i
     let rows = sql::query_all(
         conn,
         "SELECT id FROM documents WHERE relative_path GLOB ? OR relative_path = ? LIMIT 1",
-        &[&format!("*/{}", filename) as &dyn rusqlite::types::ToSql, &filename as &dyn rusqlite::types::ToSql],
-    ).ok()?;
-    rows.first().and_then(|row| row.first().and_then(|v| sql::value_to_i64(v)))
+        &[
+            &format!("*/{}", filename) as &dyn rusqlite::types::ToSql,
+            &filename as &dyn rusqlite::types::ToSql,
+        ],
+    )
+    .ok()?;
+    rows.first()
+        .and_then(|row| row.first().and_then(sql::value_to_i64))
 }
 
 pub struct LiveIndex {
@@ -88,11 +93,14 @@ impl LiveIndex {
             GROUP BY der.document_id
             "#,
             &[],
-        ).unwrap_or_default();
+        )
+        .unwrap_or_default();
 
         for row in rows {
             if row.len() >= 2 {
-                if let (Some(doc_id), Some(count)) = (sql::value_to_i64(&row[0]), sql::value_to_i64(&row[1])) {
+                if let (Some(doc_id), Some(count)) =
+                    (sql::value_to_i64(&row[0]), sql::value_to_i64(&row[1]))
+                {
                     self.live_module_docs.insert(doc_id);
                     self.module_importers.insert(doc_id, count);
                 }
@@ -106,18 +114,27 @@ impl LiveIndex {
             WHERE symbol LIKE '%0:' AND symbol NOT LIKE '%().'
             "#,
             &[],
-        ).unwrap_or_default();
+        )
+        .unwrap_or_default();
 
         for row in sym_rows {
             if row.len() >= 2 {
-                if let (Some(sym_id), Some(symbol)) = (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1])) {
+                if let (Some(sym_id), Some(symbol)) =
+                    (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+                {
                     if let Some(base) = export_alias_base(&symbol) {
                         if let Some(def_doc) = def_doc_id_from_symbol(conn, &symbol) {
                             let has_external = sql::query_one(
                                 conn,
                                 EXTERNAL_MENTION,
-                                &[&sym_id as &dyn rusqlite::types::ToSql, &def_doc as &dyn rusqlite::types::ToSql],
-                            ).ok().flatten().is_some();
+                                &[
+                                    &sym_id as &dyn rusqlite::types::ToSql,
+                                    &def_doc as &dyn rusqlite::types::ToSql,
+                                ],
+                            )
+                            .ok()
+                            .flatten()
+                            .is_some();
                             if has_external {
                                 self.live_alias_bases.insert(base);
                             }
@@ -176,7 +193,11 @@ impl LiveIndex {
     }
 }
 
-pub fn has_same_file_reference_usage(conn: &rusqlite::Connection, symbol_id: i64, def_doc_id: i64) -> bool {
+pub fn has_same_file_reference_usage(
+    conn: &rusqlite::Connection,
+    symbol_id: i64,
+    def_doc_id: i64,
+) -> bool {
     sql::query_one(
         conn,
         r#"
@@ -185,11 +206,22 @@ pub fn has_same_file_reference_usage(conn: &rusqlite::Connection, symbol_id: i64
         WHERE m.symbol_id = ? AND m.role = 0 AND c.document_id = ?
         LIMIT 1
         "#,
-        &[&symbol_id as &dyn rusqlite::types::ToSql, &def_doc_id as &dyn rusqlite::types::ToSql],
-    ).ok().flatten().is_some()
+        &[
+            &symbol_id as &dyn rusqlite::types::ToSql,
+            &def_doc_id as &dyn rusqlite::types::ToSql,
+        ],
+    )
+    .ok()
+    .flatten()
+    .is_some()
 }
 
-pub fn file_has_scip_importers(conn: &rusqlite::Connection, relative_path: &str, live: &LiveIndex, def_doc_id: i64) -> bool {
+pub fn file_has_scip_importers(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    live: &LiveIndex,
+    def_doc_id: i64,
+) -> bool {
     if live.live_module_docs.contains(&def_doc_id) {
         return true;
     }

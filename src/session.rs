@@ -11,8 +11,7 @@ use crate::project;
 use crate::queries;
 
 pub fn setup() -> Result<(Connection, PathBuf)> {
-    let project_root = project::find_project_root(None)
-        .context("Could not find project root")?;
+    let project_root = project::find_project_root(None).context("Could not find project root")?;
 
     config::load_project_config(&project_root)?;
     let db = indexing::get_db(Some(&project_root))?;

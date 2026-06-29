@@ -78,15 +78,15 @@ pub fn analyze_noise(relative_path: &str, symbol: &str, include_tests: bool) -> 
     is_analyze_dashboard_export(relative_path, symbol)
 }
 
-static ANALYZE_DASHBOARD_SUFFIXES: &[&str] = &[
-    "analyze/project.py",
-    "analyze/file.py",
-    "analyze/symbol.py",
-];
+static ANALYZE_DASHBOARD_SUFFIXES: &[&str] =
+    &["analyze/project.py", "analyze/file.py", "analyze/symbol.py"];
 
 pub fn is_analyze_dashboard_export(relative_path: &str, symbol: &str) -> bool {
     let path = relative_path.replace('\\', "/");
-    if !ANALYZE_DASHBOARD_SUFFIXES.iter().any(|suffix| path.ends_with(suffix)) {
+    if !ANALYZE_DASHBOARD_SUFFIXES
+        .iter()
+        .any(|suffix| path.ends_with(suffix))
+    {
         return false;
     }
     let name = short_name(symbol);
@@ -95,7 +95,9 @@ pub fn is_analyze_dashboard_export(relative_path: &str, symbol: &str) -> bool {
 
 pub fn is_component_props_type(symbol: &str) -> bool {
     let name = short_name(symbol);
-    !name.is_empty() && name.ends_with("Props") && symbol.rsplit('/').next().unwrap_or(symbol).contains('#')
+    !name.is_empty()
+        && name.ends_with("Props")
+        && symbol.rsplit('/').next().unwrap_or(symbol).contains('#')
 }
 
 pub fn stale_type_noise(relative_path: &str, symbol: &str, consumers: i64) -> bool {
@@ -113,7 +115,9 @@ pub fn stale_type_noise(relative_path: &str, symbol: &str, consumers: i64) -> bo
         return false;
     }
     let path = relative_path.replace('\\', "/");
-    path.ends_with("config.py") || path.ends_with("scope.py") || path.ends_with("analyze/targets.py")
+    path.ends_with("config.py")
+        || path.ends_with("scope.py")
+        || path.ends_with("analyze/targets.py")
 }
 
 pub fn file_pair_noise(file1: &str, file2: &str, include_tests: bool) -> bool {

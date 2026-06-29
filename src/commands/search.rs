@@ -1,8 +1,8 @@
-use anyhow::Result;
-use crate::session;
-use crate::queries;
 use crate::output;
+use crate::queries;
+use crate::session;
 use crate::symbols;
+use anyhow::Result;
 
 pub fn main(
     pattern: Vec<String>,
@@ -16,9 +16,10 @@ pub fn main(
     let path_scope = path.as_deref();
 
     let mut all_results = Vec::new();
-    
+
     for pat in &pattern {
-        let symbols = queries::resolve_symbol(&db, pat, kind.as_deref(), Some(limit + 1), path_scope)?;
+        let symbols =
+            queries::resolve_symbol(&db, pat, kind.as_deref(), Some(limit + 1), path_scope)?;
         if symbols.is_empty() {
             continue;
         }
@@ -35,10 +36,7 @@ pub fn main(
     if paths_only {
         let mut unique_paths: Vec<String> = results
             .iter()
-            .filter_map(|(id, _, _)| {
-                queries::get_def_location(&db, *id)
-                    .map(|(path, _, _)| path)
-            })
+            .filter_map(|(id, _, _)| queries::get_def_location(&db, *id).map(|(path, _, _)| path))
             .collect::<std::collections::HashSet<_>>()
             .into_iter()
             .collect();
@@ -55,9 +53,16 @@ pub fn main(
         for (id, symbol, display) in results {
             let name = display.unwrap_or_else(|| symbols::extract_leaf_name(&symbol));
             let kind = symbols::infer_kind(&symbol);
-            
+
             if let Some((path, start_line, end_line)) = queries::get_def_location(&db, id) {
-                println!("{}:{}-{} {} {}", path, start_line + 1, end_line + 1, kind, name);
+                println!(
+                    "{}:{}-{} {} {}",
+                    path,
+                    start_line + 1,
+                    end_line + 1,
+                    kind,
+                    name
+                );
             } else {
                 println!("{} {}", kind, name);
             }

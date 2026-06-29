@@ -17,7 +17,8 @@ fn scope_suffix(scope: Option<&str>) -> String {
 
 fn cycle_touches_scope(cycle_line: &str, scope: &str) -> bool {
     use std::sync::LazyLock;
-    static RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\s<->\s|\s->\s").unwrap());
+    static RE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\s<->\s|\s->\s").unwrap());
     RE.split(cycle_line).any(|part| {
         let part = part.trim();
         !part.is_empty() && path_in_scope(part, Some(scope))
@@ -70,7 +71,10 @@ pub fn bottlenecks(
         SYM_DEF_JOIN, SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
 
@@ -127,7 +131,10 @@ pub fn hotspots(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
 
@@ -174,10 +181,15 @@ pub fn cycles(
         "#,
         FILE_EDGES_SQL
     );
-    let rows = sql::query_all(conn, &sql_str, &[&(cap as i64) as &dyn rusqlite::types::ToSql]).unwrap_or_default();
+    let rows = sql::query_all(
+        conn,
+        &sql_str,
+        &[&(cap as i64) as &dyn rusqlite::types::ToSql],
+    )
+    .unwrap_or_default();
     let mut lines: Vec<String> = rows
         .into_iter()
-        .filter_map(|row| row.first().and_then(|v| sql::value_to_string(v)))
+        .filter_map(|row| row.first().and_then(sql::value_to_string))
         .filter(|line| !cycle_path_noise(line, include_tests))
         .collect();
 
@@ -273,7 +285,10 @@ pub fn stale_types(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
 
@@ -316,7 +331,12 @@ pub fn stale_types(
         if live.stale_type_live_noise(&symbol, def_doc_id) {
             continue;
         }
-        lines.push(format!("{}  consumers={}  ({})", short_name(&symbol), consumers, path));
+        lines.push(format!(
+            "{}  consumers={}  ({})",
+            short_name(&symbol),
+            consumers,
+            path
+        ));
         if lines.len() >= limit {
             break;
         }
@@ -353,7 +373,10 @@ pub fn unreferenced_symbols(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
     format_dead_export_rows(conn, rows, &LiveIndex::new(conn), include_tests, limit)
@@ -390,7 +413,10 @@ pub fn same_file_only(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
 
@@ -466,7 +492,10 @@ pub fn symbols_test_only_consumers(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 10) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
 
@@ -488,7 +517,11 @@ pub fn symbols_test_only_consumers(
         if analyze_noise(&path, &symbol, include_tests) {
             continue;
         }
-        let paths: Vec<&str> = consumer_paths.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let paths: Vec<&str> = consumer_paths
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
         if !paths.is_empty() && paths.iter().all(|p| is_test_path(p)) {
             lines.push(format!(
                 "{}  test_consumers={}  ({})",
@@ -530,7 +563,10 @@ pub fn dead_exports(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
     format_dead_export_rows(conn, rows, &LiveIndex::new(conn), include_tests, limit)
@@ -542,7 +578,8 @@ pub fn top_coupling(
     include_tests: bool,
     scope: Option<&str>,
 ) -> Vec<String> {
-    let (scope_clause, scope_params) = path_filter_sql_any(conn, scope, &["def_d", "ref_d"]).unwrap();
+    let (scope_clause, scope_params) =
+        path_filter_sql_any(conn, scope, &["def_d", "ref_d"]).unwrap();
     let sql_str = format!(
         r#"
         SELECT def_d.relative_path AS file1,
@@ -561,7 +598,10 @@ pub fn top_coupling(
         SYM_DEF_JOIN, scope_clause
     );
     let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params.iter().map(|s| s as &dyn rusqlite::types::ToSql).collect();
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
     params.push(&limit_val as &dyn rusqlite::types::ToSql);
     let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
 
@@ -629,7 +669,10 @@ pub fn run_all(
         Check {
             key: "test_only".to_string(),
             priority: Priority::Low,
-            title: format!("Test-only consumers (index may miss same-file calls){}", suffix),
+            title: format!(
+                "Test-only consumers (index may miss same-file calls){}",
+                suffix
+            ),
             run: Box::new(move |c, l| symbols_test_only_consumers(c, l, include_tests, scope)),
             false_positive_preface: None,
         },

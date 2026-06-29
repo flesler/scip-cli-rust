@@ -1,7 +1,7 @@
-use anyhow::Result;
-use crate::session;
-use crate::queries;
 use crate::output;
+use crate::queries;
+use crate::session;
+use anyhow::Result;
 
 pub fn main(file: String, limit: usize, path: Option<String>) -> Result<()> {
     let (db, _project_root) = session::setup()?;
@@ -21,7 +21,7 @@ pub fn main(file: String, limit: usize, path: Option<String>) -> Result<()> {
 
     let symbol_ids: Vec<i64> = symbols.iter().map(|(id, _, _, _, _)| *id).collect();
     let importers = queries::get_importer_paths(&db, &symbol_ids, &file_path[0], Some(limit + 1))?;
-    
+
     if importers.is_empty() {
         eprintln!("No reverse dependencies found for '{}'", file_path[0]);
         return Ok(());

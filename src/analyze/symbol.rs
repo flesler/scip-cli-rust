@@ -33,7 +33,8 @@ pub fn affected(conn: &rusqlite::Connection, symbol_id: i64, limit: usize) -> Ve
             &symbol_id as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -43,7 +44,12 @@ pub fn affected(conn: &rusqlite::Connection, symbol_id: i64, limit: usize) -> Ve
             let symbol = sql::value_to_string(&row[0])?;
             let path = sql::value_to_string(&row[1])?;
             let depth = sql::value_to_i64(&row[2])?;
-            Some(format!("depth={}  {}  ({})", depth, short_name(&symbol), path))
+            Some(format!(
+                "depth={}  {}  ({})",
+                depth,
+                short_name(&symbol),
+                path
+            ))
         })
         .collect()
 }
@@ -67,7 +73,8 @@ pub fn consumer_files(conn: &rusqlite::Connection, symbol_id: i64, limit: usize)
             &symbol_id as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -111,7 +118,9 @@ pub fn symbol_pressure(conn: &rusqlite::Connection, symbol_id: i64) -> Vec<Strin
         FROM target t, fan_in, fan_out
         "#,
         &[&symbol_id as &dyn rusqlite::types::ToSql],
-    ).ok().flatten();
+    )
+    .ok()
+    .flatten();
 
     if row.is_none() {
         return vec!["(symbol not found)".to_string()];
@@ -166,7 +175,8 @@ pub fn dependencies(conn: &rusqlite::Connection, symbol_id: i64, limit: usize) -
             &symbol_id as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -192,7 +202,9 @@ pub fn def_context(conn: &rusqlite::Connection, symbol_id: i64) -> Vec<String> {
         WHERE gs.id = ?
         "#,
         &[&symbol_id as &dyn rusqlite::types::ToSql],
-    ).ok().flatten();
+    )
+    .ok()
+    .flatten();
 
     if row.is_none() {
         return vec!["(symbol not found)".to_string()];
@@ -230,8 +242,12 @@ pub fn def_context(conn: &rusqlite::Connection, symbol_id: i64) -> Vec<String> {
             &format!("{}%", symbol) as &dyn rusqlite::types::ToSql,
             &symbol as &dyn rusqlite::types::ToSql,
         ],
-    ).ok().flatten();
-    let member_count = members.and_then(|row| row.first().and_then(|v| sql::value_to_i64(v))).unwrap_or(0);
+    )
+    .ok()
+    .flatten();
+    let member_count = members
+        .and_then(|row| row.first().and_then(sql::value_to_i64))
+        .unwrap_or(0);
 
     vec![
         format!("name={}  kind={}", short_name(&symbol), kind),

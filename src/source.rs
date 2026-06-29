@@ -1,10 +1,10 @@
-use std::path::Path;
-use std::fs;
 use regex::Regex;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use std::collections::HashMap;
-use std::path::PathBuf;
 
 use crate::queries;
 use crate::symbols;
@@ -13,7 +13,10 @@ static RESOLVED_PATHS: LazyLock<Mutex<HashMap<(String, String), Option<PathBuf>>
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn resolve_source_path(project_root: &Path, relative_path: &str) -> Option<std::path::PathBuf> {
-    let cache_key = (project_root.to_string_lossy().to_string(), relative_path.to_string());
+    let cache_key = (
+        project_root.to_string_lossy().to_string(),
+        relative_path.to_string(),
+    );
     {
         let cache = RESOLVED_PATHS.lock().unwrap();
         if let Some(cached) = cache.get(&cache_key) {
@@ -52,8 +55,12 @@ pub fn read_source_lines(
 static FALLBACK_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
         Regex::new(r"^\s*(?:async\s+)?(\w+)\s*[\(<]").unwrap(),
-        Regex::new(r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*(\w+)\s*\??\s*[:=(]").unwrap(),
-        Regex::new(r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*(\w+)\s*\(").unwrap(),
+        Regex::new(
+            r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*(\w+)\s*\??\s*[:=(]",
+        )
+        .unwrap(),
+        Regex::new(r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+)*(\w+)\s*\(")
+            .unwrap(),
         Regex::new(r"^\s*(\w+)\s*\([^)]*\)\s*:\s*").unwrap(),
     ]
 });
@@ -89,6 +96,5 @@ pub fn resolve_def_location(
     if let Some(row) = queries::get_def_location(conn, symbol_id) {
         return Some(row);
     }
-    fallback_def_location(conn, project_root, symbol_str)
-        .map(|(p, s, e)| (p, s as i64, e as i64))
+    fallback_def_location(conn, project_root, symbol_str).map(|(p, s, e)| (p, s as i64, e as i64))
 }

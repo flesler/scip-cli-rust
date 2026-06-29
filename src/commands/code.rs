@@ -1,9 +1,10 @@
-use anyhow::Result;
-use crate::session;
-use crate::queries;
 use crate::output;
+use crate::queries;
+use crate::session;
 use crate::source;
+use anyhow::Result;
 
+#[allow(clippy::too_many_arguments)]
 pub fn main(
     symbol: Vec<String>,
     kind: Option<String>,
@@ -20,7 +21,13 @@ pub fn main(
 
     let mut groups = Vec::new();
     for query_name in &symbol {
-        let symbols = queries::resolve_symbol(&db, query_name, kind.as_deref(), Some(limit + 1), path_scope)?;
+        let symbols = queries::resolve_symbol(
+            &db,
+            query_name,
+            kind.as_deref(),
+            Some(limit + 1),
+            path_scope,
+        )?;
         if symbols.is_empty() {
             eprintln!("Symbol '{}' not found", query_name);
             continue;
@@ -51,9 +58,19 @@ pub fn main(
             output::maybe_print_symbol_header(&label, show_headers);
 
             if snippet {
-                let lines = source::read_source_lines(&project_root, &file_path, Some(start_line as usize), Some(start_line as usize));
+                let lines = source::read_source_lines(
+                    &project_root,
+                    &file_path,
+                    Some(start_line as usize),
+                    Some(start_line as usize),
+                );
                 if lines.is_none() {
-                    println!("{}:{}-{} [file not found]", file_path, start_line + 1, end_line + 1);
+                    println!(
+                        "{}:{}-{} [file not found]",
+                        file_path,
+                        start_line + 1,
+                        end_line + 1
+                    );
                     printed += 1;
                     continue;
                 }
@@ -64,21 +81,42 @@ pub fn main(
                 } else {
                     first_line.to_string()
                 };
-                println!("{}:{}-{} {}", file_path, start_line + 1, end_line + 1, first_line);
+                println!(
+                    "{}:{}-{} {}",
+                    file_path,
+                    start_line + 1,
+                    end_line + 1,
+                    first_line
+                );
                 printed += 1;
                 continue;
             }
 
-            let lines = source::read_source_lines(&project_root, &file_path, Some(start_line as usize), Some(end_line as usize));
+            let lines = source::read_source_lines(
+                &project_root,
+                &file_path,
+                Some(start_line as usize),
+                Some(end_line as usize),
+            );
             if lines.is_none() {
-                println!("{}:{}-{} [file not found]", file_path, start_line + 1, end_line + 1);
+                println!(
+                    "{}:{}-{} [file not found]",
+                    file_path,
+                    start_line + 1,
+                    end_line + 1
+                );
                 printed += 1;
                 continue;
             }
 
             let lines = lines.unwrap();
             if offset >= lines.len() {
-                eprintln!("Warning: offset {} is beyond definition (lines {}-{})", offset, start_line + 1, end_line + 1);
+                eprintln!(
+                    "Warning: offset {} is beyond definition (lines {}-{})",
+                    offset,
+                    start_line + 1,
+                    end_line + 1
+                );
                 println!("{}:{}-{}", file_path, start_line + 1, end_line + 1);
                 printed += 1;
                 continue;

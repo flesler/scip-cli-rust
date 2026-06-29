@@ -31,7 +31,7 @@ impl SymbolKind {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "function" => Some(SymbolKind::Function),
             "method" => Some(SymbolKind::Method),
@@ -113,7 +113,11 @@ pub fn infer_kind(symbol: &str) -> SymbolKind {
         return SymbolKind::Function;
     }
     if symbol.ends_with('#') {
-        let name = symbol.rsplit('/').next().unwrap_or(symbol).trim_end_matches('#');
+        let name = symbol
+            .rsplit('/')
+            .next()
+            .unwrap_or(symbol)
+            .trim_end_matches('#');
         if let Some(first) = name.chars().next() {
             if first.is_uppercase() {
                 return SymbolKind::Class;
@@ -155,11 +159,7 @@ pub fn is_parameter_symbol(s: &str) -> bool {
     s.contains(").(")
 }
 
-pub fn symbol_matches_qualifier(
-    symbol_str: &str,
-    qualifier_parts: &[String],
-    leaf: &str,
-) -> bool {
+pub fn symbol_matches_qualifier(symbol_str: &str, qualifier_parts: &[String], leaf: &str) -> bool {
     if qualifier_parts.is_empty() {
         return true;
     }
@@ -221,7 +221,7 @@ pub fn extract_leaf_name(symbol_str: &str) -> String {
         .rsplit('/')
         .next()
         .unwrap_or(symbol_str)
-        .trim_end_matches(|c| c == '.' || c == '#')
+        .trim_end_matches(['.', '#'])
         .to_string();
     if leaf.ends_with("()") {
         leaf.truncate(leaf.len() - 2);

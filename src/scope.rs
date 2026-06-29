@@ -1,5 +1,5 @@
-use std::path::Path;
 use std::fs;
+use std::path::Path;
 
 use crate::cache;
 
@@ -66,7 +66,10 @@ pub fn project_in_scope(project: &Path, scope_paths: &[String]) -> bool {
     false
 }
 
-pub fn projects_matching_scope(projects: &[std::path::PathBuf], scope_paths: &[String]) -> Vec<std::path::PathBuf> {
+pub fn projects_matching_scope(
+    projects: &[std::path::PathBuf],
+    scope_paths: &[String],
+) -> Vec<std::path::PathBuf> {
     projects
         .iter()
         .filter(|p| project_in_scope(p, scope_paths))

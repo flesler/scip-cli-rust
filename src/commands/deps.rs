@@ -1,16 +1,19 @@
-use anyhow::Result;
-use crate::session;
-use crate::queries;
 use crate::output;
-use crate::symbols;
 use crate::paths;
+use crate::queries;
+use crate::session;
+use crate::symbols;
+use anyhow::Result;
 
 pub fn main(target: String, limit: usize, path: Option<String>, paths_only: bool) -> Result<()> {
-    let (db, project_root) = session::setup()?;
+    let (db, _project_root) = session::setup()?;
     let path_scope = path.as_deref();
 
-    let is_file = target.ends_with(".ts") || target.ends_with(".tsx") || target.ends_with(".js") || target.ends_with(".jsx");
-    
+    let is_file = target.ends_with(".ts")
+        || target.ends_with(".tsx")
+        || target.ends_with(".js")
+        || target.ends_with(".jsx");
+
     let deps = if is_file {
         let file_path = queries::resolve_file(&db, &target, path_scope)?;
         if file_path.is_empty() {

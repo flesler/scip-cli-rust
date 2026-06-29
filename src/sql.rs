@@ -1,8 +1,12 @@
-use rusqlite::{Connection, params_from_iter};
 use crate::debug;
+use rusqlite::{params_from_iter, Connection};
 
 /// Execute a query and return all rows as vectors of rusqlite::Value.
-pub fn query_all(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::ToSql]) -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
+pub fn query_all(
+    conn: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::types::ToSql],
+) -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
     if debug::is_debug() {
         let truncated = if sql.len() > 200 { &sql[..200] } else { sql };
         eprintln!("SQL: {} | params: {:?}", truncated.trim(), params.len());
@@ -12,7 +16,10 @@ pub fn query_all(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::T
     let rows = stmt.query_map(params_from_iter(params), |row| {
         let mut values = Vec::with_capacity(col_count);
         for i in 0..col_count {
-            values.push(row.get::<_, rusqlite::types::Value>(i).unwrap_or(rusqlite::types::Value::Null));
+            values.push(
+                row.get::<_, rusqlite::types::Value>(i)
+                    .unwrap_or(rusqlite::types::Value::Null),
+            );
         }
         Ok(values)
     })?;
@@ -24,7 +31,11 @@ pub fn query_all(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::T
 }
 
 /// Execute a query and return the first row, or None.
-pub fn query_one(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::ToSql]) -> rusqlite::Result<Option<Vec<rusqlite::types::Value>>> {
+pub fn query_one(
+    conn: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::types::ToSql],
+) -> rusqlite::Result<Option<Vec<rusqlite::types::Value>>> {
     if debug::is_debug() {
         let truncated = if sql.len() > 200 { &sql[..200] } else { sql };
         eprintln!("SQL: {} | params: {:?}", truncated.trim(), params.len());
@@ -34,7 +45,10 @@ pub fn query_one(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::T
     let mut rows = stmt.query_map(params_from_iter(params), |row| {
         let mut values = Vec::with_capacity(col_count);
         for i in 0..col_count {
-            values.push(row.get::<_, rusqlite::types::Value>(i).unwrap_or(rusqlite::types::Value::Null));
+            values.push(
+                row.get::<_, rusqlite::types::Value>(i)
+                    .unwrap_or(rusqlite::types::Value::Null),
+            );
         }
         Ok(values)
     })?;
@@ -46,7 +60,11 @@ pub fn query_one(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::T
 }
 
 /// Execute a statement (INSERT, UPDATE, DELETE, etc).
-pub fn execute(conn: &Connection, sql: &str, params: &[&dyn rusqlite::types::ToSql]) -> rusqlite::Result<usize> {
+pub fn execute(
+    conn: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::types::ToSql],
+) -> rusqlite::Result<usize> {
     if debug::is_debug() {
         let truncated = if sql.len() > 200 { &sql[..200] } else { sql };
         eprintln!("SQL: {} | params: {:?}", truncated.trim(), params.len());
@@ -91,7 +109,7 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
             start_char INTEGER NOT NULL DEFAULT 0,
             end_line INTEGER NOT NULL,
             end_char INTEGER NOT NULL DEFAULT 0
-        );"
+        );",
     )
 }
 
@@ -100,8 +118,9 @@ pub fn configure_read_connection(conn: &Connection) {
         "PRAGMA query_only = ON;
          PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -64000;
-         PRAGMA mmap_size = 268435456;"
-    ).ok();
+         PRAGMA mmap_size = 268435456;",
+    )
+    .ok();
 }
 
 /// Helper to extract a string from a Value.

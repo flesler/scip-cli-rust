@@ -37,7 +37,10 @@ pub fn load_project_config(project_root: &Path) -> anyhow::Result<ProjectSetting
     let max_heap_mb = match raw.max_heap_mb {
         Some(serde_json::Value::Number(n)) => {
             let v = n.as_i64().ok_or_else(|| {
-                anyhow::anyhow!("Invalid {}: maxHeapMb must be a positive integer", CONFIG_FILENAME)
+                anyhow::anyhow!(
+                    "Invalid {}: maxHeapMb must be a positive integer",
+                    CONFIG_FILENAME
+                )
             })?;
             if v <= 0 {
                 return Err(anyhow::anyhow!(
@@ -103,7 +106,10 @@ pub fn resolve_index_roots(
         .unwrap_or_else(|_| project_root.to_path_buf());
     let mut roots = Vec::new();
     for entry in &settings.index_roots {
-        let candidate = base.join(entry).canonicalize().unwrap_or_else(|_| base.join(entry));
+        let candidate = base
+            .join(entry)
+            .canonicalize()
+            .unwrap_or_else(|_| base.join(entry));
         candidate
             .strip_prefix(&base)
             .map_err(|_| anyhow::anyhow!("indexRoots entry escapes project root: {}", entry))?;

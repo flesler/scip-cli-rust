@@ -23,8 +23,10 @@ pub struct AnalyzeTarget {
 }
 
 fn filesystem_dir_scope(target: &str, project_root: &Path) -> Option<String> {
-    let root = project_root.canonicalize().unwrap_or_else(|_| project_root.to_path_buf());
-    for raw in [target, target.trim_end_matches(|c| c == '/' || c == '\\')] {
+    let root = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    for raw in [target, target.trim_end_matches(['/', '\\'])] {
         let candidate = if Path::new(raw).is_absolute() {
             PathBuf::from(raw)
         } else {
@@ -42,7 +44,11 @@ fn filesystem_dir_scope(target: &str, project_root: &Path) -> Option<String> {
 }
 
 fn indexed_dir_scope(conn: &rusqlite::Connection, target: &str) -> Option<String> {
-    let norm = target.replace('\\', "/").trim().trim_end_matches('/').to_string();
+    let norm = target
+        .replace('\\', "/")
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
     if norm.is_empty() {
         return None;
     }
@@ -50,7 +56,9 @@ fn indexed_dir_scope(conn: &rusqlite::Connection, target: &str) -> Option<String
         conn,
         "SELECT 1 FROM documents WHERE relative_path = ? LIMIT 1",
         &[&norm as &dyn rusqlite::types::ToSql],
-    ).ok().flatten();
+    )
+    .ok()
+    .flatten();
     if row.is_some() {
         return None;
     }
@@ -64,7 +72,8 @@ fn indexed_dir_scope(conn: &rusqlite::Connection, target: &str) -> Option<String
         LIMIT 1
         "#,
         &[&format!("{}/%", escaped) as &dyn rusqlite::types::ToSql],
-    ).ok()?;
+    )
+    .ok()?;
     if !rows.is_empty() {
         Some(norm)
     } else {
@@ -102,7 +111,12 @@ pub fn resolve_analyze_target(
 
     let files = resolve_file(conn, stripped, path_scope).unwrap_or_default();
     if files.len() > 1 {
-        let lines = files.iter().take(10).cloned().collect::<Vec<_>>().join("\n  ");
+        let lines = files
+            .iter()
+            .take(10)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n  ");
         let extra = if files.len() > 10 {
             format!("\n  ... and {} more", files.len() - 10)
         } else {
@@ -125,13 +139,23 @@ pub fn resolve_analyze_target(
     })
 }
 
-pub fn list_dir_files(conn: &rusqlite::Connection, scope: &str, include_tests: bool) -> Vec<String> {
+pub fn list_dir_files(
+    conn: &rusqlite::Connection,
+    scope: &str,
+    include_tests: bool,
+) -> Vec<String> {
     let paths = list_indexed_paths_in_scope(conn, scope).unwrap_or_default();
     let filtered: Vec<String> = if !include_tests {
-        paths.into_iter().filter(|p| !crate::analyze::common::is_test_path(p)).collect()
+        paths
+            .into_iter()
+            .filter(|p| !crate::analyze::common::is_test_path(p))
+            .collect()
     } else {
         paths
     };
     let scope_trimmed = scope.trim_end_matches('/');
-    filtered.into_iter().filter(|p| p != scope_trimmed).collect()
+    filtered
+        .into_iter()
+        .filter(|p| p != scope_trimmed)
+        .collect()
 }

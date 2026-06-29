@@ -5,7 +5,11 @@ use crate::analyze::live::{file_has_scip_importers, has_same_file_reference_usag
 use crate::analyze::sections::{preface_for, Check, Priority, RowBudget};
 use crate::sql;
 
-pub fn change_surface(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn change_surface(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let rows = sql::query_all(
         conn,
         r#"
@@ -26,7 +30,8 @@ pub fn change_surface(conn: &rusqlite::Connection, relative_path: &str, limit: u
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -56,7 +61,11 @@ pub fn change_surface(conn: &rusqlite::Connection, relative_path: &str, limit: u
         .collect()
 }
 
-pub fn unused_imports(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn unused_imports(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let rows = sql::query_all(
         conn,
         r#"
@@ -82,15 +91,20 @@ pub fn unused_imports(conn: &rusqlite::Connection, relative_path: &str, limit: u
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
-        .filter_map(|row| row.first().and_then(|v| sql::value_to_string(v)))
+        .filter_map(|row| row.first().and_then(sql::value_to_string))
         .map(|symbol| short_name(&symbol))
         .collect()
 }
 
-pub fn file_consumers(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn file_consumers(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let rows = sql::query_all(
         conn,
         r#"
@@ -110,7 +124,8 @@ pub fn file_consumers(conn: &rusqlite::Connection, relative_path: &str, limit: u
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -124,7 +139,11 @@ pub fn file_consumers(conn: &rusqlite::Connection, relative_path: &str, limit: u
         .collect()
 }
 
-pub fn unreferenced_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn unreferenced_in_file(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let live = LiveIndex::new(conn);
     let rows = sql::query_all(
         conn,
@@ -150,7 +169,8 @@ pub fn unreferenced_in_file(conn: &rusqlite::Connection, relative_path: &str, li
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -168,12 +188,21 @@ pub fn unreferenced_in_file(conn: &rusqlite::Connection, relative_path: &str, li
             if live.dead_export_noise(&symbol, def_doc_id) {
                 return None;
             }
-            Some(format!("{}  {}:{}", short_name(&symbol), start + 1, end + 1))
+            Some(format!(
+                "{}  {}:{}",
+                short_name(&symbol),
+                start + 1,
+                end + 1
+            ))
         })
         .collect()
 }
 
-pub fn same_file_only_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn same_file_only_in_file(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let live = LiveIndex::new(conn);
     let rows = sql::query_all(
         conn,
@@ -200,7 +229,8 @@ pub fn same_file_only_in_file(conn: &rusqlite::Connection, relative_path: &str, 
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -221,7 +251,12 @@ pub fn same_file_only_in_file(conn: &rusqlite::Connection, relative_path: &str, 
             if !file_has_scip_importers(conn, relative_path, &live, def_doc_id) {
                 return None;
             }
-            Some(format!("{}  {}:{}", short_name(&symbol), start + 1, end + 1))
+            Some(format!(
+                "{}  {}:{}",
+                short_name(&symbol),
+                start + 1,
+                end + 1
+            ))
         })
         .collect()
 }
@@ -251,7 +286,8 @@ pub fn dead_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usi
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -273,12 +309,21 @@ pub fn dead_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usi
             if live.dead_export_noise(&symbol, def_doc_id) {
                 return None;
             }
-            Some(format!("{}  {}:{}", short_name(&symbol), start + 1, end + 1))
+            Some(format!(
+                "{}  {}:{}",
+                short_name(&symbol),
+                start + 1,
+                end + 1
+            ))
         })
         .collect()
 }
 
-pub fn imports_summary(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn imports_summary(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let count_row = sql::query_all(
         conn,
         r#"
@@ -289,8 +334,12 @@ pub fn imports_summary(conn: &rusqlite::Connection, relative_path: &str, limit: 
         WHERE d.relative_path = ? AND m.role = 2
         "#,
         &[&relative_path as &dyn rusqlite::types::ToSql],
-    ).unwrap_or_default();
-    let total = count_row.first().and_then(|row| row.first().and_then(|v| sql::value_to_i64(v))).unwrap_or(0);
+    )
+    .unwrap_or_default();
+    let total = count_row
+        .first()
+        .and_then(|row| row.first().and_then(sql::value_to_i64))
+        .unwrap_or(0);
 
     let rows = sql::query_all(
         conn,
@@ -310,7 +359,8 @@ pub fn imports_summary(conn: &rusqlite::Connection, relative_path: &str, limit: 
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     let mut lines = vec![format!("total imports: {}", total)];
     for row in rows {
@@ -366,7 +416,8 @@ pub fn coupling_for(conn: &rusqlite::Connection, relative_path: &str, limit: usi
             &relative_path as &dyn rusqlite::types::ToSql,
             &(limit as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     rows.into_iter()
         .filter_map(|row| {
@@ -395,7 +446,11 @@ pub fn count_file_importers(conn: &rusqlite::Connection, relative_path: &str) ->
     }
 }
 
-pub fn top_symbol_pressure(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
+pub fn top_symbol_pressure(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    limit: usize,
+) -> Vec<String> {
     let cap = limit.min(5);
     let rows = sql::query_all(
         conn,
@@ -418,7 +473,8 @@ pub fn top_symbol_pressure(conn: &rusqlite::Connection, relative_path: &str, lim
             &relative_path as &dyn rusqlite::types::ToSql,
             &(cap as i64) as &dyn rusqlite::types::ToSql,
         ],
-    ).unwrap_or_default();
+    )
+    .unwrap_or_default();
 
     let mut lines = Vec::new();
     for row in rows {
@@ -471,7 +527,9 @@ pub fn symbol_pressure(conn: &rusqlite::Connection, symbol_id: i64) -> Vec<Strin
         FROM target t, fan_in, fan_out
         "#,
         &[&symbol_id as &dyn rusqlite::types::ToSql],
-    ).ok().flatten();
+    )
+    .ok()
+    .flatten();
 
     if row.is_none() {
         return vec!["(symbol not found)".to_string()];

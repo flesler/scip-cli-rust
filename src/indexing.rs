@@ -15,7 +15,7 @@ use crate::scip_tool;
 use crate::scope;
 use crate::symbols;
 
-const INDEX_TIMEOUT: u64 = 300;
+const _INDEX_TIMEOUT: u64 = 300;
 const DEFAULT_MAX_HEAP_MB: u32 = 8192;
 const PROGRESS_LOG_MIN_PROJECTS: usize = 10;
 const SCIP_TYPESCRIPT_VERSION: &str = "0.4.0";
@@ -41,12 +41,7 @@ fn format_db_size(db_path: &Path) -> String {
     }
 }
 
-pub fn log_index_complete(
-    db_path: &Path,
-    lang: &str,
-    projects: Option<usize>,
-    skipped: usize,
-) {
+pub fn log_index_complete(db_path: &Path, lang: &str, projects: Option<usize>, skipped: usize) {
     let size = format_db_size(db_path);
     let mut suffix = String::new();
     if let Some(p) = projects {
@@ -57,7 +52,13 @@ pub fn log_index_complete(
             }
         }
     }
-    eprintln!("Indexed {} ({}, {}{})", db_path.display(), size, lang, suffix);
+    eprintln!(
+        "Indexed {} ({}, {}{})",
+        db_path.display(),
+        size,
+        lang,
+        suffix
+    );
 }
 
 fn run_subprocess(cmd: &mut Command) -> anyhow::Result<std::process::Output> {
@@ -66,9 +67,13 @@ fn run_subprocess(cmd: &mut Command) -> anyhow::Result<std::process::Output> {
 }
 
 fn parse_heap_mb(value: &str, source: &str) -> anyhow::Result<u32> {
-    let parsed: u32 = value
-        .parse()
-        .map_err(|_| anyhow::anyhow!("Invalid {}: expected a positive integer, got {:?}", source, value))?;
+    let parsed: u32 = value.parse().map_err(|_| {
+        anyhow::anyhow!(
+            "Invalid {}: expected a positive integer, got {:?}",
+            source,
+            value
+        )
+    })?;
     if parsed == 0 {
         anyhow::bail!("Invalid {}: expected a positive integer", source);
     }
@@ -77,7 +82,7 @@ fn parse_heap_mb(value: &str, source: &str) -> anyhow::Result<u32> {
 
 pub fn indexer_env(project_root: Option<&Path>) -> std::collections::HashMap<String, String> {
     let mut env: std::collections::HashMap<String, String> = std::env::vars().collect();
-    
+
     let heap_mb = if let Ok(val) = std::env::var("SCIP_CLI_MAX_HEAP_MB") {
         parse_heap_mb(&val, "SCIP_CLI_MAX_HEAP_MB").unwrap_or(DEFAULT_MAX_HEAP_MB) as i64
     } else if let Some(root) = project_root {
@@ -89,7 +94,7 @@ pub fn indexer_env(project_root: Option<&Path>) -> std::collections::HashMap<Str
     } else {
         DEFAULT_MAX_HEAP_MB as i64
     };
-    
+
     let flag = format!("--max-old-space-size={}", heap_mb);
     let node_options = env.get("NODE_OPTIONS").cloned().unwrap_or_default();
     if !node_options.contains(&flag) {
@@ -100,14 +105,14 @@ pub fn indexer_env(project_root: Option<&Path>) -> std::collections::HashMap<Str
         };
         env.insert("NODE_OPTIONS".to_string(), new_options);
     }
-    
+
     env
 }
 
 pub fn typescript_projects(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let settings = config::load_project_config(root).ok();
     let scope = scope::load_index_scope(root);
-    
+
     if let Some(scope) = scope {
         let discovered = discover::discover_typescript_projects(root);
         let filtered = scope::projects_matching_scope(&discovered, &scope.paths);
@@ -119,7 +124,7 @@ pub fn typescript_projects(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
         sorted.sort();
         return Ok(sorted);
     }
-    
+
     let configured = if let Some(ref s) = settings {
         if !s.index_roots.is_empty() {
             config::resolve_index_roots(root, s)?
@@ -129,7 +134,7 @@ pub fn typescript_projects(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     } else {
         vec![]
     };
-    
+
     if let Some(ref s) = settings {
         if s.only_index_roots {
             if configured.is_empty() {
@@ -141,7 +146,7 @@ pub fn typescript_projects(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
             return Ok(configured);
         }
     }
-    
+
     let discovered = discover::discover_typescript_projects(root);
     let mut merged: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
     for path in discovered {
@@ -168,7 +173,7 @@ fn run_with_fallback(
     } else {
         npx_package.to_string()
     };
-    
+
     let run_npx = || -> anyhow::Result<std::process::Output> {
         debug::debug_log("Tool not found, trying npx (will download automatically)...");
         let mut cmd = Command::new("npx");
@@ -183,8 +188,13 @@ fn run_with_fallback(
         let output = run_subprocess(&mut cmd)?;
         Ok(output)
     };
-    
-    match Command::new(binary).args(args).current_dir(cwd).envs(env).output() {
+
+    match Command::new(binary)
+        .args(args)
+        .current_dir(cwd)
+        .envs(env)
+        .output()
+    {
         Ok(output) => {
             if output.status.success() {
                 Ok(output)
@@ -240,17 +250,17 @@ fn convert_scip_to_db(scip_path: &Path, db_path: &Path) -> anyhow::Result<()> {
     if db_path.exists() {
         fs::remove_file(db_path)?;
     }
-    
+
     let scip_binary = resolve_scip_binary()?;
     warn_old_scip(&scip_binary);
-    
+
     let mut cmd = Command::new(&scip_binary);
     cmd.arg("expt-convert")
         .arg(scip_path)
         .arg("--output")
         .arg(db_path.file_name().unwrap())
         .current_dir(db_path.parent().unwrap());
-    
+
     let output = run_subprocess(&mut cmd)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -260,7 +270,7 @@ fn convert_scip_to_db(scip_path: &Path, db_path: &Path) -> anyhow::Result<()> {
     if !db_path.exists() {
         anyhow::bail!("Failed to convert index");
     }
-    
+
     postprocess_index(db_path)?;
     Ok(())
 }
@@ -275,7 +285,8 @@ fn postprocess_index(db_path: &Path) -> anyhow::Result<()> {
 }
 
 fn trim_unused_columns(conn: &Connection) -> anyhow::Result<()> {
-    conn.execute_batch("
+    conn.execute_batch(
+        "
         CREATE TABLE documents_new (
             id INTEGER PRIMARY KEY,
             relative_path TEXT NOT NULL UNIQUE
@@ -283,8 +294,9 @@ fn trim_unused_columns(conn: &Connection) -> anyhow::Result<()> {
         INSERT INTO documents_new SELECT id, relative_path FROM documents;
         DROP TABLE documents;
         ALTER TABLE documents_new RENAME TO documents;
-    ")?;
-    
+    ",
+    )?;
+
     let exclude = symbols::sql_exclude_variable_symbols("symbol");
     conn.execute_batch(&format!(
         "CREATE TABLE global_symbols_new (
@@ -300,7 +312,7 @@ fn trim_unused_columns(conn: &Connection) -> anyhow::Result<()> {
         ALTER TABLE global_symbols_new RENAME TO global_symbols;",
         exclude
     ))?;
-    
+
     Ok(())
 }
 
@@ -313,8 +325,9 @@ fn trim_mentions_to_known_symbols(conn: &Connection) -> anyhow::Result<()> {
     if !exists {
         return Ok(());
     }
-    
-    conn.execute_batch("
+
+    conn.execute_batch(
+        "
         CREATE TABLE mentions_new (
             chunk_id INTEGER NOT NULL,
             symbol_id INTEGER NOT NULL,
@@ -327,8 +340,9 @@ fn trim_mentions_to_known_symbols(conn: &Connection) -> anyhow::Result<()> {
         JOIN global_symbols g ON g.id = m.symbol_id;
         DROP TABLE mentions;
         ALTER TABLE mentions_new RENAME TO mentions;
-    ")?;
-    
+    ",
+    )?;
+
     Ok(())
 }
 
@@ -341,8 +355,9 @@ fn trim_defn_to_known_symbols(conn: &Connection) -> anyhow::Result<()> {
     if !exists {
         return Ok(());
     }
-    
-    conn.execute_batch("
+
+    conn.execute_batch(
+        "
         CREATE TABLE defn_enclosing_ranges_new (
             id INTEGER PRIMARY KEY,
             document_id INTEGER NOT NULL,
@@ -360,13 +375,18 @@ fn trim_defn_to_known_symbols(conn: &Connection) -> anyhow::Result<()> {
         JOIN global_symbols g ON g.id = d.symbol_id;
         DROP TABLE defn_enclosing_ranges;
         ALTER TABLE defn_enclosing_ranges_new RENAME TO defn_enclosing_ranges;
-    ")?;
-    
+    ",
+    )?;
+
     Ok(())
 }
 
 fn typescript_index_args(root: &Path, output_scip: &Path, projects: &[PathBuf]) -> Vec<String> {
-    let mut args = vec!["index".to_string(), "--output".to_string(), output_scip.to_string_lossy().to_string()];
+    let mut args = vec![
+        "index".to_string(),
+        "--output".to_string(),
+        output_scip.to_string_lossy().to_string(),
+    ];
     if !root.join("tsconfig.json").exists() {
         args.insert(1, "--infer-tsconfig".to_string());
     }
@@ -378,9 +398,12 @@ fn typescript_index_args(root: &Path, output_scip: &Path, projects: &[PathBuf]) 
 
 fn index_workers() -> anyhow::Result<usize> {
     if let Ok(val) = std::env::var("SCIP_CLI_INDEX_WORKERS") {
-        let workers: usize = val
-            .parse()
-            .map_err(|_| anyhow::anyhow!("Invalid SCIP_CLI_INDEX_WORKERS: expected an integer, got {:?}", val))?;
+        let workers: usize = val.parse().map_err(|_| {
+            anyhow::anyhow!(
+                "Invalid SCIP_CLI_INDEX_WORKERS: expected an integer, got {:?}",
+                val
+            )
+        })?;
         return Ok(workers.max(1));
     }
     Ok(default_index_workers())
@@ -401,7 +424,7 @@ fn index_one_ts_project(
     let part_scip = work_dir.join("index.scip");
     let index_args = typescript_index_args(root, &part_scip, &[project.to_path_buf()]);
     let args_refs: Vec<&str> = index_args.iter().map(|s| s.as_str()).collect();
-    
+
     let result = run_with_fallback(
         "scip-typescript",
         "@sourcegraph/scip-typescript",
@@ -410,7 +433,7 @@ fn index_one_ts_project(
         env,
         Some(SCIP_TYPESCRIPT_VERSION),
     )?;
-    
+
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr).trim().to_string();
         let error = if stderr.is_empty() {
@@ -420,7 +443,7 @@ fn index_one_ts_project(
         };
         return Ok((label, None, Some(error)));
     }
-    
+
     let db_path = work_dir.join("index.db");
     convert_scip_to_db(&part_scip, &db_path)?;
     Ok((label, Some(db_path), None))
@@ -436,29 +459,29 @@ fn index_typescript(
     let output_db = cache::index_db_path(cache_dir, replace);
     let workers = index_workers()?;
     let use_parallel = projects.len() > 1 && workers > 1;
-    
+
     let tmpdir = tempfile::tempdir()?;
     let tmpdir_path = tmpdir.path();
     let mut part_dbs: Vec<(usize, PathBuf)> = Vec::new();
     let mut skipped = 0;
     let total = projects.len();
     let show_progress = total > PROGRESS_LOG_MIN_PROJECTS;
-    
+
     if show_progress && use_parallel {
         eprintln!(
             "Indexing {} TypeScript projects ({} workers; merge is serial)...",
             total, workers
         );
     }
-    
+
     if use_parallel {
         use std::sync::{Arc, Mutex};
         use std::thread;
-        
+
         let part_dbs = Arc::new(Mutex::new(Vec::new()));
         let skipped = Arc::new(Mutex::new(0));
         let completed = Arc::new(Mutex::new(0));
-        
+
         let mut handles = Vec::new();
         for (index, project) in projects.iter().enumerate() {
             let root = root.to_path_buf();
@@ -468,12 +491,12 @@ fn index_typescript(
             let part_dbs = Arc::clone(&part_dbs);
             let skipped = Arc::clone(&skipped);
             let completed = Arc::clone(&completed);
-            
+
             let handle = thread::spawn(move || {
                 let result = index_one_ts_project(&root, &project, &work_dir, &env);
                 let mut completed = completed.lock().unwrap();
                 *completed += 1;
-                
+
                 match result {
                     Ok((label, Some(db_path), _)) => {
                         part_dbs.lock().unwrap().push((index + 1, db_path));
@@ -492,26 +515,26 @@ fn index_typescript(
             });
             handles.push(handle);
         }
-        
+
         for handle in handles {
             handle.join().unwrap();
         }
-        
+
         let mut part_dbs = Arc::try_unwrap(part_dbs).unwrap().into_inner().unwrap();
         part_dbs.sort_by_key(|(idx, _)| *idx);
         let skipped = Arc::try_unwrap(skipped).unwrap().into_inner().unwrap();
-        
+
         if part_dbs.is_empty() {
             anyhow::bail!("Failed to index project");
         }
-        
+
         let part_db_paths: Vec<PathBuf> = part_dbs.into_iter().map(|(_, path)| path).collect();
         if part_db_paths.len() == 1 {
             fs::copy(&part_db_paths[0], &output_db)?;
         } else {
             merge::merge_sqlite_indexes(&part_db_paths, &output_db)?;
         }
-        
+
         Ok((output_db, part_db_paths.len(), skipped, total))
     } else {
         for (index, project) in projects.iter().enumerate() {
@@ -534,11 +557,11 @@ fn index_typescript(
                 }
             }
         }
-        
+
         if part_dbs.is_empty() {
             anyhow::bail!("Failed to index project");
         }
-        
+
         part_dbs.sort_by_key(|(idx, _)| *idx);
         let part_db_paths: Vec<PathBuf> = part_dbs.into_iter().map(|(_, path)| path).collect();
         if part_db_paths.len() == 1 {
@@ -546,7 +569,7 @@ fn index_typescript(
         } else {
             merge::merge_sqlite_indexes(&part_db_paths, &output_db)?;
         }
-        
+
         Ok((output_db, part_db_paths.len(), skipped, total))
     }
 }
@@ -561,7 +584,7 @@ fn index_project(
     fs::create_dir_all(cache_dir)?;
     let root = root.canonicalize()?;
     let env = indexer_env(Some(&root));
-    
+
     if lang == Language::TypeScript {
         let projects = typescript_projects(&root)?;
         let (output_db, _indexed, skipped, total) =
@@ -576,10 +599,10 @@ fn index_project(
         }
         return Ok((output_db, skipped, total));
     }
-    
+
     let tmpdir = tempfile::tempdir()?;
     let index_scip = tmpdir.path().join("index.scip");
-    
+
     if lang == Language::Python {
         let index_scip_str = index_scip.to_string_lossy();
         let args = vec!["index", ".", "--output", index_scip_str.as_ref()];
@@ -591,7 +614,7 @@ fn index_project(
             &env,
             Some(SCIP_PYTHON_VERSION),
         )?;
-        
+
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             eprintln!("{}", stderr);
@@ -600,7 +623,7 @@ fn index_project(
     } else {
         anyhow::bail!("Unsupported language '{:?}'", lang);
     }
-    
+
     let out = cache::index_db_path(cache_dir, replace);
     convert_scip_to_db(&index_scip, &out)?;
     if log {
@@ -611,24 +634,24 @@ fn index_project(
 
 pub fn get_db(project_root: Option<&Path>) -> anyhow::Result<Connection> {
     let db_path = cache::find_db(project_root);
-    
+
     if let Some(db_path) = db_path {
         let conn = Connection::open(&db_path)?;
         crate::sql::configure_read_connection(&conn);
         return Ok(conn);
     }
-    
+
     let (root, lang) = crate::project::find_project_root_and_language(project_root)
         .ok_or_else(|| anyhow::anyhow!("Could not find project root"))?;
-    
+
     let cache_dir = cache::get_cache_dir(&root);
     let _lock = cache::IndexBuildLock::acquire(&cache_dir)?;
-    
+
     let db_path = cache::find_db(Some(&root));
     if db_path.is_none() {
         cache::cleanup_in_progress_index(&cache_dir);
         match index_project(&root, lang, &cache_dir, true, false) {
-            Ok((output_db, skipped, total)) => {
+            Ok((_output_db, skipped, total)) => {
                 cache::promote_next_index(&cache_dir)?;
                 log_index_complete(
                     &cache::index_db_path(&cache_dir, false),
@@ -643,7 +666,7 @@ pub fn get_db(project_root: Option<&Path>) -> anyhow::Result<Connection> {
             }
         }
     }
-    
+
     let db_path = cache::find_db(Some(&root))
         .ok_or_else(|| anyhow::anyhow!("No index.db found after indexing"))?;
     let conn = Connection::open(&db_path)?;
@@ -654,19 +677,19 @@ pub fn get_db(project_root: Option<&Path>) -> anyhow::Result<Connection> {
 pub fn reindex(project_root: &Path, _paths: &[String]) -> anyhow::Result<()> {
     let (root, lang) = crate::project::find_project_root_and_language(Some(project_root))
         .ok_or_else(|| anyhow::anyhow!("Could not find project root"))?;
-    
+
     let cache_dir = cache::get_cache_dir(&root);
     let _lock = cache::IndexBuildLock::acquire(&cache_dir)?;
-    
+
     // Remove existing index
     let existing_db = cache::find_db(Some(&root));
     if let Some(db_path) = existing_db {
         std::fs::remove_file(&db_path).ok();
     }
-    
+
     // Re-index
     match index_project(&root, lang, &cache_dir, true, true) {
-        Ok((output_db, skipped, total)) => {
+        Ok((_output_db, skipped, total)) => {
             cache::promote_next_index(&cache_dir)?;
             log_index_complete(
                 &cache::index_db_path(&cache_dir, false),
@@ -680,6 +703,6 @@ pub fn reindex(project_root: &Path, _paths: &[String]) -> anyhow::Result<()> {
             return Err(e);
         }
     }
-    
+
     Ok(())
 }

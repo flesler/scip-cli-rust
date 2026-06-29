@@ -15,7 +15,9 @@ impl Language {
     }
 }
 
-pub fn find_project_root_and_language(start_dir: Option<&Path>) -> Option<(std::path::PathBuf, Language)> {
+pub fn find_project_root_and_language(
+    start_dir: Option<&Path>,
+) -> Option<(std::path::PathBuf, Language)> {
     let mut d = if let Some(dir) = start_dir {
         dir.to_path_buf()
     } else {

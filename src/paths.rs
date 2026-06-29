@@ -4,12 +4,17 @@ use std::path::Path;
 
 use crate::sql;
 
-pub fn normalize_path_scope(path_arg: Option<&str>, project_root: &Path) -> anyhow::Result<Option<String>> {
+pub fn normalize_path_scope(
+    path_arg: Option<&str>,
+    project_root: &Path,
+) -> anyhow::Result<Option<String>> {
     let path_arg = match path_arg {
         Some(p) if !p.is_empty() => p,
         _ => return Ok(None),
     };
-    let root = project_root.canonicalize().unwrap_or_else(|_| project_root.to_path_buf());
+    let root = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
     let candidate = {
         let p = Path::new(path_arg);
         if p.is_absolute() {
@@ -64,10 +69,7 @@ pub fn path_filter_sql(
 
     let escaped = sql::escape_like(scope.trim_end_matches('/'));
     Ok((
-        format!(
-            " AND ({} = ? OR {} LIKE ? ESCAPE '\\')",
-            col, col
-        ),
+        format!(" AND ({} = ? OR {} LIKE ? ESCAPE '\\')", col, col),
         vec![scope.to_string(), format!("{}/%", escaped)],
     ))
 }
@@ -114,10 +116,13 @@ pub fn list_indexed_paths_in_scope(
         "SELECT d.relative_path FROM documents d WHERE 1=1{} ORDER BY d.relative_path",
         clause
     );
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p as &dyn rusqlite::types::ToSql).collect();
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
+        .iter()
+        .map(|p| p as &dyn rusqlite::types::ToSql)
+        .collect();
     let rows = sql::query_all(conn, &sql, &param_refs)?;
     Ok(rows
         .iter()
-        .filter_map(|row| row.first().and_then(|v| sql::value_to_string(v)))
+        .filter_map(|row| row.first().and_then(sql::value_to_string))
         .collect())
 }

@@ -1,10 +1,10 @@
-pub mod refs;
+pub mod analyze;
 pub mod code;
-pub mod search;
-pub mod symbols;
-pub mod rdeps;
 pub mod deps;
 pub mod members;
-pub mod skill;
-pub mod analyze;
+pub mod rdeps;
+pub mod refs;
 pub mod reindex;
+pub mod search;
+pub mod skill;
+pub mod symbols;

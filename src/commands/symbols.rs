@@ -1,7 +1,7 @@
-use anyhow::Result;
-use crate::session;
-use crate::queries;
 use crate::output;
+use crate::queries;
+use crate::session;
+use anyhow::Result;
 
 pub fn main(file: String, limit: usize, path: Option<String>) -> Result<()> {
     let (db, _project_root) = session::setup()?;
@@ -24,7 +24,7 @@ pub fn main(file: String, limit: usize, path: Option<String>) -> Result<()> {
     for (_id, symbol, display, start_line, end_line) in symbols {
         let name = display.unwrap_or_else(|| crate::symbols::extract_leaf_name(&symbol));
         let kind = crate::symbols::infer_kind(&symbol);
-        
+
         if let (Some(start), Some(end)) = (start_line, end_line) {
             println!("{}-{} {} {}", start + 1, end + 1, kind, name);
         } else {

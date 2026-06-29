@@ -1,6 +1,6 @@
-use std::path::{Path, PathBuf};
-use std::fs;
 use serde_json;
+use std::fs;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 const SKIP_DIR_NAMES: &[&str] = &[
@@ -55,7 +55,9 @@ fn tsconfig_covers_subdirectories(tsconfig_path: &Path) -> bool {
         return false;
     }
     include.iter().any(|pattern| {
-        pattern.as_str().map_or(false, |s| s.contains("**") || s.contains('/'))
+        pattern
+            .as_str()
+            .is_some_and(|s| s.contains("**") || s.contains('/'))
     })
 }
 
@@ -63,13 +65,10 @@ fn walk_tsconfig_projects(root: &Path) -> Vec<PathBuf> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut projects = Vec::new();
 
-    for entry in WalkDir::new(&root)
-        .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            !SKIP_DIR_NAMES.contains(&name.as_ref()) && !name.starts_with('.')
-        })
-    {
+    for entry in WalkDir::new(&root).into_iter().filter_entry(|e| {
+        let name = e.file_name().to_string_lossy();
+        !SKIP_DIR_NAMES.contains(&name.as_ref()) && !name.starts_with('.')
+    }) {
         let entry = match entry {
             Ok(e) => e,
             Err(_) => continue,
@@ -86,7 +85,9 @@ fn walk_tsconfig_projects(root: &Path) -> Vec<PathBuf> {
             continue;
         }
         let project_dir = tsconfig.parent().unwrap();
-        let project_dir = project_dir.canonicalize().unwrap_or_else(|_| project_dir.to_path_buf());
+        let project_dir = project_dir
+            .canonicalize()
+            .unwrap_or_else(|_| project_dir.to_path_buf());
         if project_dir.strip_prefix(&root).is_err() {
             continue;
         }
@@ -110,9 +111,9 @@ fn dedupe_nested(projects: &[PathBuf]) -> Vec<PathBuf> {
     resolved
         .iter()
         .filter(|candidate| {
-            !resolved.iter().any(|other| {
-                other != *candidate && candidate.starts_with(other)
-            })
+            !resolved
+                .iter()
+                .any(|other| other != *candidate && candidate.starts_with(other))
         })
         .cloned()
         .collect()

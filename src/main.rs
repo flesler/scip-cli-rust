@@ -1,25 +1,25 @@
-use clap::{Parser, Subcommand};
 use anyhow::Result;
+use clap::{Parser, Subcommand};
 
-mod symbols;
-mod sql;
+mod analyze;
+mod cache;
+mod commands;
+mod config;
 mod debug;
+mod discover;
+mod indexing;
+mod merge;
+mod output;
 mod paths;
 mod project;
-mod config;
-mod output;
-mod scope;
-mod targets;
-mod source;
-mod cache;
-mod discover;
 mod queries;
 mod scip_tool;
-mod merge;
-mod indexing;
+mod scope;
 mod session;
-mod analyze;
-mod commands;
+mod source;
+mod sql;
+mod symbols;
+mod targets;
 
 #[derive(Parser)]
 #[command(name = "scip-cli", version = "2.3.0", author = "Ariel Flesler")]
@@ -182,13 +182,45 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Refs { symbol, limit, path, paths_only } => {
+        Commands::Refs {
+            symbol,
+            limit,
+            path,
+            paths_only,
+        } => {
             commands::refs::main(symbol, limit, path, paths_only)?;
         }
-        Commands::Code { symbol, kind, limit, path, max_lines, full, offset, snippet, line_numbers } => {
-            commands::code::main(symbol, kind, limit, path, max_lines, full, offset, snippet, line_numbers)?;
+        Commands::Code {
+            symbol,
+            kind,
+            limit,
+            path,
+            max_lines,
+            full,
+            offset,
+            snippet,
+            line_numbers,
+        } => {
+            commands::code::main(
+                symbol,
+                kind,
+                limit,
+                path,
+                max_lines,
+                full,
+                offset,
+                snippet,
+                line_numbers,
+            )?;
         }
-        Commands::Search { pattern, kind, limit, path, names_only, paths_only } => {
+        Commands::Search {
+            pattern,
+            kind,
+            limit,
+            path,
+            names_only,
+            paths_only,
+        } => {
             commands::search::main(pattern, kind, limit, path, names_only, paths_only)?;
         }
         Commands::Symbols { file, limit, path } => {
@@ -197,16 +229,32 @@ fn main() -> Result<()> {
         Commands::Rdeps { file, limit, path } => {
             commands::rdeps::main(file, limit, path)?;
         }
-        Commands::Deps { target, limit, path, paths_only } => {
+        Commands::Deps {
+            target,
+            limit,
+            path,
+            paths_only,
+        } => {
             commands::deps::main(target, limit, path, paths_only)?;
         }
-        Commands::Members { symbol, limit, path, names_only } => {
+        Commands::Members {
+            symbol,
+            limit,
+            path,
+            names_only,
+        } => {
             commands::members::main(symbol, limit, path, names_only)?;
         }
         Commands::Skill { path } => {
             commands::skill::main(path)?;
         }
-        Commands::Analyze { target, path, limit, include_tests, priority } => {
+        Commands::Analyze {
+            target,
+            path,
+            limit,
+            include_tests,
+            priority,
+        } => {
             commands::analyze::main(target, path, limit, include_tests, priority)?;
         }
         Commands::Reindex { path } => {

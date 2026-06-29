@@ -1,6 +1,7 @@
 // Priority ordering and filtering for analyze dashboards
 
 use std::collections::HashSet;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Priority {
@@ -17,13 +18,17 @@ impl Priority {
             Priority::Low => "low",
         }
     }
+}
 
-    pub fn from_str(s: &str) -> Option<Self> {
+impl std::str::FromStr for Priority {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "high" | "h" | "1" => Some(Priority::High),
-            "medium" | "m" | "2" => Some(Priority::Medium),
-            "low" | "l" | "3" => Some(Priority::Low),
-            _ => None,
+            "high" | "h" | "1" => Ok(Priority::High),
+            "medium" | "m" | "2" => Ok(Priority::Medium),
+            "low" | "l" | "3" => Ok(Priority::Low),
+            _ => Err(()),
         }
     }
 }
@@ -37,11 +42,18 @@ pub fn parse_priorities(value: Option<&str>) -> Option<HashSet<Priority>> {
         if part.is_empty() {
             continue;
         }
-        if let Some(p) = Priority::from_str(part) {
+        if let Some(p) = Priority::from_str(part).ok() {
             out.insert(p);
         } else {
-            let allowed = ORDER.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ");
-            eprintln!("unknown analyze priority {:?} (use {} or 1/2/3)", part, allowed);
+            let allowed = ORDER
+                .iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            eprintln!(
+                "unknown analyze priority {:?} (use {} or 1/2/3)",
+                part, allowed
+            );
             return None;
         }
     }
@@ -73,7 +85,10 @@ pub const FALSE_POSITIVE_PREFACES: &[(&str, &str)] = &[
 ];
 
 pub fn preface_for(key: &str) -> Option<&'static str> {
-    FALSE_POSITIVE_PREFACES.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    FALSE_POSITIVE_PREFACES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| *v)
 }
 
 pub struct RowBudget {
@@ -97,9 +112,10 @@ pub fn run_checks<'a>(
     priorities: Option<&HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
 ) -> Vec<crate::analyze::common::Section> {
-    let mut selected: Vec<&Check> = checks.iter().filter(|c| {
-        priorities.map(|p| p.contains(&c.priority)).unwrap_or(true)
-    }).collect();
+    let mut selected: Vec<&Check> = checks
+        .iter()
+        .filter(|c| priorities.map(|p| p.contains(&c.priority)).unwrap_or(true))
+        .collect();
     selected.sort_by(|a, b| {
         let a_order = ORDER.iter().position(|&p| p == a.priority).unwrap_or(99);
         let b_order = ORDER.iter().position(|&p| p == b.priority).unwrap_or(99);
@@ -118,8 +134,15 @@ pub fn run_checks<'a>(
             lines.truncate(budget_owned);
             budget_owned = budget_owned.saturating_sub(lines.len());
         }
-        let preface = check.false_positive_preface.as_deref().or_else(|| preface_for(&check.key));
-        sections.push(crate::analyze::common::section(&check.labeled_title(), lines, preface));
+        let preface = check
+            .false_positive_preface
+            .as_deref()
+            .or_else(|| preface_for(&check.key));
+        sections.push(crate::analyze::common::section(
+            &check.labeled_title(),
+            lines,
+            preface,
+        ));
     }
 
     if let Some(b) = budget {

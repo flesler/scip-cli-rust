@@ -16,7 +16,11 @@ pub const FILE_EDGES_SQL: &str = r#"
 "#;
 
 pub fn fetch_file_edges(conn: &rusqlite::Connection) -> Vec<(String, String)> {
-    let sql = format!("{} AND {}", FILE_EDGES_SQL, cycle_runtime_edge_sql("gs.symbol"));
+    let sql = format!(
+        "{} AND {}",
+        FILE_EDGES_SQL,
+        cycle_runtime_edge_sql("gs.symbol")
+    );
     let mut stmt = conn.prepare(&sql).unwrap();
     let rows = stmt
         .query_map([], |row| {
@@ -34,6 +38,7 @@ fn tarjan_sccs(graph: &HashMap<String, Vec<String>>, nodes: &HashSet<String>) ->
     let mut lowlink = HashMap::new();
     let mut sccs = Vec::new();
 
+    #[allow(clippy::too_many_arguments)]
     fn strongconnect(
         vertex: &str,
         graph: &HashMap<String, Vec<String>>,
@@ -81,7 +86,14 @@ fn tarjan_sccs(graph: &HashMap<String, Vec<String>>, nodes: &HashSet<String>) ->
     for node in nodes {
         if !indices.contains_key(node) {
             strongconnect(
-                node, graph, &mut index, &mut stack, &mut on_stack, &mut indices, &mut lowlink, &mut sccs,
+                node,
+                graph,
+                &mut index,
+                &mut stack,
+                &mut on_stack,
+                &mut indices,
+                &mut lowlink,
+                &mut sccs,
             );
         }
     }
@@ -119,11 +131,11 @@ fn cycles_in_scc(
                 min_rotation = rotated;
             }
         }
-        if !found.contains_key(&min_rotation) {
+        found.entry(min_rotation).or_insert_with(|| {
             let mut cycle = path.to_vec();
             cycle.push(path[0].clone());
-            found.insert(min_rotation, cycle.join(" -> "));
-        }
+            cycle.join(" -> ")
+        });
     };
 
     let mut sorted_scc = scc.iter().cloned().collect::<Vec<_>>();
@@ -159,7 +171,11 @@ fn cycles_in_scc(
     values
 }
 
-pub fn find_longer_cycles(edges: &[(String, String)], max_depth: usize, limit: usize) -> Vec<String> {
+pub fn find_longer_cycles(
+    edges: &[(String, String)],
+    max_depth: usize,
+    limit: usize,
+) -> Vec<String> {
     if limit == 0 || edges.is_empty() {
         return vec![];
     }
@@ -189,9 +205,7 @@ pub fn find_longer_cycles(edges: &[(String, String)], max_depth: usize, limit: u
                     min_rotation = rotated;
                 }
             }
-            if !found.contains_key(&min_rotation) {
-                found.insert(min_rotation, line);
-            }
+            found.entry(min_rotation).or_insert(line);
             if found.len() >= limit {
                 let mut values = found.into_values().collect::<Vec<_>>();
                 values.sort();

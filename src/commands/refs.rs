@@ -25,7 +25,7 @@ fn refs_from_chunk_groups(
 ) -> Vec<(String, i64)> {
     let mut results = Vec::new();
 
-    for (_doc_id, (rel_path, chunks_list)) in by_doc {
+    for (rel_path, chunks_list) in by_doc.values() {
         if chunks_list.is_empty() {
             continue;
         }
@@ -54,7 +54,12 @@ fn refs_from_chunk_groups(
             continue;
         }
 
-        let lines = source::read_source_lines(project_root, rel_path, Some(min_line as usize), Some(max_line as usize));
+        let lines = source::read_source_lines(
+            project_root,
+            rel_path,
+            Some(min_line as usize),
+            Some(max_line as usize),
+        );
         if lines.is_none() {
             for (_chunk_id, start_line, _end_line) in chunks_list {
                 if let Some(sl) = start_line {
@@ -74,14 +79,14 @@ fn refs_from_chunk_groups(
             let offset = min_line;
             let mut found = false;
 
-            for line_idx in (start_line - offset)..=(end_line - offset).min(lines.len() as i64 - 1) {
-                if line_idx >= 0 && (line_idx as usize) < lines.len() {
-                    if leaf_appears_on_line(leaf, &lines[line_idx as usize]) {
+            for line_idx in (start_line - offset)..=(end_line - offset).min(lines.len() as i64 - 1)
+            {
+                if line_idx >= 0 && (line_idx as usize) < lines.len()
+                    && leaf_appears_on_line(leaf, &lines[line_idx as usize]) {
                         results.push((rel_path.clone(), line_idx + offset + 1));
                         found = true;
                         break;
                     }
-                }
             }
             if !found {
                 results.push((rel_path.clone(), start_line + 1));
@@ -131,7 +136,8 @@ pub fn get_exact_refs(
         params.push(Box::new(batch_size as i64));
         params.push(Box::new(sql_offset as i64));
 
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
         let rows = crate::sql::query_all(db, &sql, &param_refs)?;
 
         if rows.is_empty() {
@@ -139,7 +145,8 @@ pub fn get_exact_refs(
         }
 
         sql_offset += rows.len();
-        let mut by_doc: HashMap<i64, (String, Vec<(i64, Option<i64>, Option<i64>)>)> = HashMap::new();
+        let mut by_doc: HashMap<i64, (String, Vec<(i64, Option<i64>, Option<i64>)>)> =
+            HashMap::new();
         for row in &rows {
             if row.len() >= 5 {
                 let chunk_id = crate::sql::value_to_i64(&row[0]).unwrap_or(0);
@@ -208,7 +215,11 @@ pub fn main(
     }
 
     if all_refs.is_empty() {
-        let names = symbol.iter().map(|s| format!("'{}'", s)).collect::<Vec<_>>().join(", ");
+        let names = symbol
+            .iter()
+            .map(|s| format!("'{}'", s))
+            .collect::<Vec<_>>()
+            .join(", ");
         anyhow::bail!("No references found for {}", names);
     }
 

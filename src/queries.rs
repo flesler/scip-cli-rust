@@ -13,7 +13,11 @@ pub fn resolve_symbol(
     path_scope: Option<&str>,
 ) -> anyhow::Result<Vec<(i64, String, Option<String>)>> {
     let (qualifier_parts, leaf) = symbols::parse_qualified_name(name);
-    let search_name = if !qualifier_parts.is_empty() { &leaf } else { name };
+    let search_name = if !qualifier_parts.is_empty() {
+        &leaf
+    } else {
+        name
+    };
     let escaped = sql::escape_like(search_name);
     let (path_clause, path_params) = paths::path_filter_sql(conn, path_scope, "d")?;
     let kind_clause = if let Some(kf) = kind_filter {
@@ -61,14 +65,14 @@ pub fn resolve_symbol(
         for p in &limit_param {
             params.push(Box::new(*p));
         }
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
         let rows = sql::query_all(conn, &sql_query, &param_refs)?;
         for row in rows {
             if row.len() >= 3 {
-                if let (Some(id), Some(sym)) = (
-                    sql::value_to_i64(&row[0]),
-                    sql::value_to_string(&row[1]),
-                ) {
+                if let (Some(id), Some(sym)) =
+                    (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+                {
                     let display = sql::value_to_string(&row[2]);
                     results.push((id, sym, display));
                 }
@@ -84,22 +88,23 @@ pub fn resolve_symbol(
                  WHERE gs.symbol LIKE ? ESCAPE '\\'{path_clause}{kind_clause}
                  {limit_clause}"
             );
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(format!("%{}%", escaped))];
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+                vec![Box::new(format!("%{}%", escaped))];
             for p in &path_params {
                 params.push(Box::new(p.clone()));
             }
             for p in &limit_param {
                 params.push(Box::new(*p));
             }
-            let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+            let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+                params.iter().map(|p| p.as_ref()).collect();
             let rows = sql::query_all(conn, &sql_query, &param_refs)?;
             for row in rows {
                 if row.len() >= 3 {
-                    if let (Some(id), Some(sym)) = (
-                        sql::value_to_i64(&row[0]),
-                        sql::value_to_string(&row[1]),
-                    ) {
-                        if search_name.contains(&sym.split('/').last().unwrap_or(""))
+                    if let (Some(id), Some(sym)) =
+                        (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+                    {
+                        if search_name.contains(sym.split('/').next_back().unwrap_or(""))
                             || search_name.contains(&symbols::extract_leaf_name(&sym))
                         {
                             let display = sql::value_to_string(&row[2]);
@@ -129,14 +134,14 @@ pub fn resolve_symbol(
         for p in &limit_param {
             params.push(Box::new(*p));
         }
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
         let rows = sql::query_all(conn, &sql_query, &param_refs)?;
         for row in rows {
             if row.len() >= 3 {
-                if let (Some(id), Some(sym)) = (
-                    sql::value_to_i64(&row[0]),
-                    sql::value_to_string(&row[1]),
-                ) {
+                if let (Some(id), Some(sym)) =
+                    (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+                {
                     let display = sql::value_to_string(&row[2]);
                     results.push((id, sym, display));
                 }
@@ -148,19 +153,20 @@ pub fn resolve_symbol(
                 "SELECT id, symbol, display_name FROM global_symbols
                  WHERE symbol LIKE ? ESCAPE '\\'{kind_clause_no_prefix} {limit_clause}"
             );
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(format!("%{}%", escaped))];
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+                vec![Box::new(format!("%{}%", escaped))];
             for p in &limit_param {
                 params.push(Box::new(*p));
             }
-            let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+            let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+                params.iter().map(|p| p.as_ref()).collect();
             let rows = sql::query_all(conn, &sql_query, &param_refs)?;
             for row in rows {
                 if row.len() >= 3 {
-                    if let (Some(id), Some(sym)) = (
-                        sql::value_to_i64(&row[0]),
-                        sql::value_to_string(&row[1]),
-                    ) {
-                        if search_name.contains(&sym.split('/').last().unwrap_or(""))
+                    if let (Some(id), Some(sym)) =
+                        (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+                    {
+                        if search_name.contains(sym.split('/').next_back().unwrap_or(""))
                             || search_name.contains(&symbols::extract_leaf_name(&sym))
                         {
                             let display = sql::value_to_string(&row[2]);
@@ -345,10 +351,9 @@ pub fn get_file_symbols(
     let mut results = Vec::new();
     for row in rows {
         if row.len() >= 5 {
-            if let (Some(id), Some(sym)) = (
-                sql::value_to_i64(&row[0]),
-                sql::value_to_string(&row[1]),
-            ) {
+            if let (Some(id), Some(sym)) =
+                (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+            {
                 let display = sql::value_to_string(&row[2]);
                 let start = sql::value_to_i64(&row[3]);
                 let end = sql::value_to_i64(&row[4]);
@@ -439,10 +444,9 @@ pub fn get_members(
     let mut results = Vec::new();
     for row in rows {
         if row.len() >= 5 {
-            if let (Some(id), Some(sym)) = (
-                sql::value_to_i64(&row[0]),
-                sql::value_to_string(&row[1]),
-            ) {
+            if let (Some(id), Some(sym)) =
+                (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+            {
                 if is_direct_member(&parent_symbol, &sym) {
                     let display = sql::value_to_string(&row[2]);
                     let start = sql::value_to_i64(&row[3]);
@@ -475,10 +479,7 @@ fn is_direct_member(parent_symbol: &str, member_symbol: &str) -> bool {
     !head.contains('#')
 }
 
-pub fn get_def_location(
-    conn: &Connection,
-    symbol_id: i64,
-) -> Option<(String, i64, i64)> {
+pub fn get_def_location(conn: &Connection, symbol_id: i64) -> Option<(String, i64, i64)> {
     let sql_query = "SELECT d.relative_path, der.start_line, der.end_line
          FROM defn_enclosing_ranges der
          JOIN documents d ON der.document_id = d.id
@@ -498,10 +499,7 @@ pub fn get_def_location(
     Some((path, start, end))
 }
 
-pub fn resolve_document_path(
-    conn: &Connection,
-    symbol_str: &str,
-) -> Option<String> {
+pub fn resolve_document_path(conn: &Connection, symbol_str: &str) -> Option<String> {
     let extracted = symbols::extract_file_path_from_symbol(symbol_str)?;
 
     let rows = sql::query_all(
@@ -533,7 +531,13 @@ pub fn resolve_document_path(
 
     let suffix_matches: Vec<String> = rows
         .iter()
-        .filter_map(|r| if !r.is_empty() { sql::value_to_string(&r[0]) } else { None })
+        .filter_map(|r| {
+            if !r.is_empty() {
+                sql::value_to_string(&r[0])
+            } else {
+                None
+            }
+        })
         .filter(|p| p.ends_with(&extracted))
         .collect();
     if suffix_matches.len() == 1 {
@@ -541,7 +545,13 @@ pub fn resolve_document_path(
     }
     let all_paths: Vec<String> = rows
         .iter()
-        .filter_map(|r| if !r.is_empty() { sql::value_to_string(&r[0]) } else { None })
+        .filter_map(|r| {
+            if !r.is_empty() {
+                sql::value_to_string(&r[0])
+            } else {
+                None
+            }
+        })
         .collect();
     if all_paths.len() == 1 {
         return Some(all_paths[0].clone());
@@ -559,7 +569,13 @@ pub fn get_symbol_by_id(conn: &Connection, symbol_id: i64) -> anyhow::Result<Opt
         "SELECT symbol FROM global_symbols WHERE id = ?",
         &[&symbol_id as &dyn rusqlite::types::ToSql],
     )?;
-    Ok(row.and_then(|r| if !r.is_empty() { sql::value_to_string(&r[0]) } else { None }))
+    Ok(row.and_then(|r| {
+        if !r.is_empty() {
+            sql::value_to_string(&r[0])
+        } else {
+            None
+        }
+    }))
 }
 
 pub fn symbol_external_ref_count(conn: &Connection, symbol_id: i64) -> usize {
@@ -571,7 +587,13 @@ pub fn symbol_external_ref_count(conn: &Connection, symbol_id: i64) -> usize {
     .ok()
     .flatten();
     let exclude_doc = def_row
-        .and_then(|r| if !r.is_empty() { sql::value_to_i64(&r[0]) } else { None })
+        .and_then(|r| {
+            if !r.is_empty() {
+                sql::value_to_i64(&r[0])
+            } else {
+                None
+            }
+        })
         .unwrap_or(-1);
 
     let sql_query = "SELECT COUNT(DISTINCT c.document_id) as cnt
@@ -588,9 +610,15 @@ pub fn symbol_external_ref_count(conn: &Connection, symbol_id: i64) -> usize {
     )
     .ok()
     .flatten();
-    row.and_then(|r| if !r.is_empty() { sql::value_to_i64(&r[0]) } else { None })
-        .map(|c| c as usize)
-        .unwrap_or(0)
+    row.and_then(|r| {
+        if !r.is_empty() {
+            sql::value_to_i64(&r[0])
+        } else {
+            None
+        }
+    })
+    .map(|c| c as usize)
+    .unwrap_or(0)
 }
 
 pub fn get_deps_for_symbol(
@@ -599,7 +627,7 @@ pub fn get_deps_for_symbol(
     limit: Option<usize>,
 ) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
     let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
-    
+
     let sql_query = format!(
         "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, d.relative_path, der.start_line
          FROM mentions m
@@ -616,7 +644,7 @@ pub fn get_deps_for_symbol(
          {}",
         limit_clause
     );
-    
+
     let rows = sql::query_all(
         conn,
         &sql_query,
@@ -625,14 +653,13 @@ pub fn get_deps_for_symbol(
             &symbol_id as &dyn rusqlite::types::ToSql,
         ],
     )?;
-    
+
     let mut results = Vec::new();
     for row in rows {
         if row.len() >= 5 {
-            if let (Some(id), Some(sym)) = (
-                sql::value_to_i64(&row[0]),
-                sql::value_to_string(&row[1]),
-            ) {
+            if let (Some(id), Some(sym)) =
+                (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+            {
                 let display = sql::value_to_string(&row[2]);
                 let path = sql::value_to_string(&row[3]);
                 let line = sql::value_to_i64(&row[4]);
@@ -649,7 +676,7 @@ pub fn get_deps_for_file(
     limit: Option<usize>,
 ) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
     let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
-    
+
     let sql_query = format!(
         "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, d.relative_path, der.start_line
          FROM mentions m
@@ -665,20 +692,19 @@ pub fn get_deps_for_file(
          {}",
         limit_clause
     );
-    
+
     let rows = sql::query_all(
         conn,
         &sql_query,
         &[&file_path as &dyn rusqlite::types::ToSql],
     )?;
-    
+
     let mut results = Vec::new();
     for row in rows {
         if row.len() >= 5 {
-            if let (Some(id), Some(sym)) = (
-                sql::value_to_i64(&row[0]),
-                sql::value_to_string(&row[1]),
-            ) {
+            if let (Some(id), Some(sym)) =
+                (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
+            {
                 let display = sql::value_to_string(&row[2]);
                 let path = sql::value_to_string(&row[3]);
                 let line = sql::value_to_i64(&row[4]);

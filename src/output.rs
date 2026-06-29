@@ -44,7 +44,11 @@ pub fn warn_ambiguous(name: &str, matches: &[(i64, String, Option<String>)], con
     );
 }
 
-pub fn warn_ambiguous_refs(name: &str, matches: &[(i64, String, Option<String>)], conn: &rusqlite::Connection) {
+pub fn warn_ambiguous_refs(
+    name: &str,
+    matches: &[(i64, String, Option<String>)],
+    conn: &rusqlite::Connection,
+) {
     if matches.len() <= 1 {
         return;
     }
@@ -72,7 +76,10 @@ pub fn format_line_range(start_line: Option<i64>, end_line: Option<i64>, sep: &s
 
 pub fn limit_and_warn<T>(items: Vec<T>, limit: usize, label: &str) -> Vec<T> {
     if items.len() > limit {
-        eprintln!("# Warning: more than {} {}, showing first {}", limit, label, limit);
+        eprintln!(
+            "# Warning: more than {} {}, showing first {}",
+            limit, label, limit
+        );
     }
     items.into_iter().take(limit).collect()
 }
@@ -83,7 +90,10 @@ pub fn resolve_max_def_lines(cli_value: Option<usize>) -> anyhow::Result<usize> 
     }
     if let Ok(env_val) = env::var("SCIP_CLI_MAX_DEF_LINES") {
         let value: usize = env_val.parse().map_err(|_| {
-            anyhow::anyhow!("Invalid SCIP_CLI_MAX_DEF_LINES: expected an integer, got {:?}", env_val)
+            anyhow::anyhow!(
+                "Invalid SCIP_CLI_MAX_DEF_LINES: expected an integer, got {:?}",
+                env_val
+            )
         })?;
         return Ok(value);
     }
@@ -101,7 +111,14 @@ pub fn format_def_body(
 ) -> (String, bool, i64, i64) {
     let lines = match lines {
         Some(l) => l,
-        None => return ("(could not read source)".to_string(), false, start_line, end_line),
+        None => {
+            return (
+                "(could not read source)".to_string(),
+                false,
+                start_line,
+                end_line,
+            )
+        }
     };
 
     let max_lines = max_lines.unwrap_or(DEFAULT_MAX_DEF_LINES);
@@ -159,7 +176,12 @@ fn add_line_numbers(body: &str, start_line: i64) -> String {
         .join("\n")
 }
 
-pub fn print_def_truncation_notice(query_name: &str, body_offset: usize, lines_shown: usize, def_body_lines: usize) {
+pub fn print_def_truncation_notice(
+    query_name: &str,
+    body_offset: usize,
+    lines_shown: usize,
+    def_body_lines: usize,
+) {
     let next_offset = body_offset + lines_shown;
     if next_offset >= def_body_lines {
         return;
