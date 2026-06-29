@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 pub fn main(path: Option<String>) -> Result<()> {
     let skill_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("scip_cli")
+        .join("src")
+        .join("commands")
         .join("SKILL.md");
 
     let content = fs::read_to_string(&skill_path)

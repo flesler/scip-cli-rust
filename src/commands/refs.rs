@@ -12,10 +12,19 @@ fn leaf_appears_on_line(leaf: &str, line: &str) -> bool {
     if leaf.is_empty() {
         return false;
     }
-    let pattern = format!(r"(?<![\w$`]){}(?![\w$`])", regex::escape(leaf));
-    regex::Regex::new(&pattern)
-        .map(|re| re.is_match(line))
-        .unwrap_or(false)
+    let is_word_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '`';
+    let mut search_from = 0;
+    while let Some(pos) = line[search_from..].find(leaf) {
+        let abs_pos = search_from + pos;
+        let before_ok = abs_pos == 0 || !is_word_char(line.as_bytes()[abs_pos - 1] as char);
+        let after_pos = abs_pos + leaf.len();
+        let after_ok = after_pos >= line.len() || !is_word_char(line.as_bytes()[after_pos] as char);
+        if before_ok && after_ok {
+            return true;
+        }
+        search_from = abs_pos + 1;
+    }
+    false
 }
 
 fn refs_from_chunk_groups(
@@ -163,16 +172,18 @@ pub fn get_exact_refs(
             }
         }
 
-        for ref_pair in refs_from_chunk_groups(&by_doc, project_root, &leaf) {
-            if seen.contains(&ref_pair) {
-                continue;
-            }
-            seen.insert(ref_pair.clone());
-            results.push(ref_pair);
-            if results.len() > max_refs {
-                break;
-            }
+    let mut batch_refs = refs_from_chunk_groups(&by_doc, project_root, &leaf);
+    batch_refs.sort();
+    for ref_pair in batch_refs {
+        if seen.contains(&ref_pair) {
+            continue;
         }
+        seen.insert(ref_pair.clone());
+        results.push(ref_pair);
+        if results.len() > max_refs {
+            break;
+        }
+    }
 
         if results.len() > max_refs || rows.len() < batch_size {
             break;

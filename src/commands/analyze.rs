@@ -9,6 +9,23 @@ pub fn main(
     include_tests: bool,
     priority: Option<String>,
 ) -> Result<()> {
+    // Validate priority parameter
+    if let Some(ref p) = priority {
+        for part in p.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() && !["high", "medium", "low"].contains(&trimmed) {
+                eprintln!("Invalid priority: {}", trimmed);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    // Reject --path for analyze (Python doesn't support it)
+    if path.is_some() {
+        eprintln!("analyze does not support --path");
+        std::process::exit(1);
+    }
+
     let (db, _project_root) = session::setup()?;
     let path_scope = path.as_deref();
 
@@ -39,15 +56,15 @@ pub fn main(
     };
 
     for section in sections {
-        println!("\n{}", section.title);
-        println!("{}", "=".repeat(section.title.len()));
+        println!("=== {} ===", section.title);
         if let Some(preface) = &section.preface {
-            println!("{}", preface);
+            if !section.lines.iter().any(|l| l == "(none)") {
+                println!("{}", preface);
+            }
         }
         for line in &section.lines {
             println!("{}", line);
         }
-    }
-
-    Ok(())
+        println!();
+    }    Ok(())
 }

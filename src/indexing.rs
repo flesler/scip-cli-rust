@@ -277,10 +277,10 @@ fn convert_scip_to_db(scip_path: &Path, db_path: &Path) -> anyhow::Result<()> {
 
 fn postprocess_index(db_path: &Path) -> anyhow::Result<()> {
     let conn = Connection::open(db_path)?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
     trim_unused_columns(&conn)?;
     trim_mentions_to_known_symbols(&conn)?;
     trim_defn_to_known_symbols(&conn)?;
-    conn.execute_batch("COMMIT")?;
     Ok(())
 }
 

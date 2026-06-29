@@ -56,7 +56,7 @@ pub fn main(target: String, limit: usize, path: Option<String>, paths_only: bool
             let name = display.unwrap_or_else(|| symbols::extract_leaf_name(&symbol));
             if let (Some(p), Some(l)) = (path, line) {
                 if paths::path_in_scope(&p, path_scope) {
-                    println!("{}:{} {}", p, l + 1, name);
+                    println!("{}:{}  {}", p, l + 1, name);
                 }
             } else {
                 println!("{}", name);

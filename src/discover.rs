@@ -1,4 +1,3 @@
-use serde_json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -47,18 +46,24 @@ fn tsconfig_covers_subdirectories(tsconfig_path: &Path) -> bool {
         Some(d) => d,
         None => return false,
     };
-    let include = match data.get("include").and_then(|v| v.as_array()) {
-        Some(arr) => arr,
+    let include = match data.get("include") {
+        Some(v) => v,
         None => return false,
     };
-    if include.is_empty() {
+    
+    // Handle both string and array formats
+    let patterns: Vec<&str> = if let Some(s) = include.as_str() {
+        vec![s]
+    } else if let Some(arr) = include.as_array() {
+        arr.iter().filter_map(|v| v.as_str()).collect()
+    } else {
+        return false;
+    };
+    
+    if patterns.is_empty() {
         return false;
     }
-    include.iter().any(|pattern| {
-        pattern
-            .as_str()
-            .is_some_and(|s| s.contains("**") || s.contains('/'))
-    })
+    patterns.iter().any(|pattern| pattern.contains("**") || pattern.contains('/'))
 }
 
 fn walk_tsconfig_projects(root: &Path) -> Vec<PathBuf> {
@@ -66,6 +71,10 @@ fn walk_tsconfig_projects(root: &Path) -> Vec<PathBuf> {
     let mut projects = Vec::new();
 
     for entry in WalkDir::new(&root).into_iter().filter_entry(|e| {
+        // Always keep the root directory itself
+        if e.path() == root {
+            return true;
+        }
         let name = e.file_name().to_string_lossy();
         !SKIP_DIR_NAMES.contains(&name.as_ref()) && !name.starts_with('.')
     }) {
@@ -113,7 +122,7 @@ fn dedupe_nested(projects: &[PathBuf]) -> Vec<PathBuf> {
         .filter(|candidate| {
             !resolved
                 .iter()
-                .any(|other| other != *candidate && candidate.starts_with(other))
+                .any(|other| other != *candidate && other.starts_with(candidate))
         })
         .cloned()
         .collect()
@@ -126,7 +135,17 @@ pub fn discover_typescript_projects(root: &Path) -> Vec<PathBuf> {
     if !discovered.is_empty() {
         let mut relative: Vec<PathBuf> = discovered
             .iter()
-            .filter_map(|p| p.strip_prefix(&root).ok().map(|r| r.to_path_buf()))
+            .filter_map(|p| {
+                p.strip_prefix(&root)
+                    .ok()
+                    .map(|r| {
+                        if r.as_os_str().is_empty() {
+                            PathBuf::from(".")
+                        } else {
+                            r.to_path_buf()
+                        }
+                    })
+            })
             .collect();
         relative.sort();
         relative.dedup();

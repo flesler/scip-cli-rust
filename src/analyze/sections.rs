@@ -42,7 +42,7 @@ pub fn parse_priorities(value: Option<&str>) -> Option<HashSet<Priority>> {
         if part.is_empty() {
             continue;
         }
-        if let Some(p) = Priority::from_str(part).ok() {
+        if let Ok(p) = Priority::from_str(part) {
             out.insert(p);
         } else {
             let allowed = ORDER
@@ -102,6 +102,10 @@ impl RowBudget {
 
     pub fn exhausted(&self) -> bool {
         self.remaining == 0
+    }
+
+    pub fn consume(&mut self, count: usize) {
+        self.remaining = self.remaining.saturating_sub(count);
     }
 }
 

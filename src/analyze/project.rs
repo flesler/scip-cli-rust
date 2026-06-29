@@ -171,7 +171,7 @@ pub fn cycles(
     let cap = limit * 5;
     let sql_str = format!(
         r#"
-        WITH edges AS ({})
+        WITH edges AS ({} AND {})
         SELECT e1.from_file || ' <-> ' || e1.to_file
         FROM edges e1
         JOIN edges e2 ON e1.from_file = e2.to_file AND e1.to_file = e2.from_file
@@ -179,7 +179,8 @@ pub fn cycles(
         ORDER BY 1
         LIMIT ?
         "#,
-        FILE_EDGES_SQL
+        FILE_EDGES_SQL,
+        crate::symbols::cycle_runtime_edge_sql("gs.symbol")
     );
     let rows = sql::query_all(
         conn,

@@ -36,6 +36,7 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+*.db
 
 # Env/secrets
 .env
@@ -46,7 +47,6 @@ Thumbs.db
 # Project specific
 TODO.md
 dogfood.md
-problems.md
 
 # Local-only dev scripts (repo-specific smoke harnesses)
 scripts/deep-smoke.sh

@@ -4,7 +4,6 @@ use crate::session;
 use crate::source;
 use anyhow::Result;
 
-#[allow(clippy::too_many_arguments)]
 pub fn main(
     symbol: Vec<String>,
     kind: Option<String>,
@@ -38,7 +37,7 @@ pub fn main(
 
     let total = groups.iter().map(|(_, s)| s.len()).sum::<usize>();
     if total == 0 {
-        anyhow::bail!("No symbols found");
+        std::process::exit(1);
     }
 
     let show_headers = total > 1;
@@ -46,7 +45,7 @@ pub fn main(
 
     for (query_name, symbols) in &groups {
         for (symbol_id, symbol_str, _display_name) in symbols {
-            let location = queries::get_def_location(&db, *symbol_id);
+            let location = source::resolve_def_location(&db, &project_root, *symbol_id, symbol_str);
             if location.is_none() {
                 eprintln!("Warning: no definition location for '{}'", query_name);
                 continue;
@@ -66,7 +65,7 @@ pub fn main(
                 );
                 if lines.is_none() {
                     println!(
-                        "{}:{}-{} [file not found]",
+                        "{}:{}:{} [file not found]",
                         file_path,
                         start_line + 1,
                         end_line + 1
@@ -82,7 +81,7 @@ pub fn main(
                     first_line.to_string()
                 };
                 println!(
-                    "{}:{}-{} {}",
+                    "{}:{}:{} {}",
                     file_path,
                     start_line + 1,
                     end_line + 1,
@@ -100,7 +99,7 @@ pub fn main(
             );
             if lines.is_none() {
                 println!(
-                    "{}:{}-{} [file not found]",
+                    "{}:{}:{} [file not found]",
                     file_path,
                     start_line + 1,
                     end_line + 1
@@ -117,7 +116,7 @@ pub fn main(
                     start_line + 1,
                     end_line + 1
                 );
-                println!("{}:{}-{}", file_path, start_line + 1, end_line + 1);
+                println!("{}:{}:{}", file_path, start_line + 1, end_line + 1);
                 printed += 1;
                 continue;
             }
@@ -132,7 +131,7 @@ pub fn main(
                 line_numbers,
             );
 
-            println!("{}:{}-{}", file_path, start_line + 1, end_line + 1);
+            println!("{}:{}:{}", file_path, start_line + 1, end_line + 1);
             println!("{}", body);
 
             if truncated {

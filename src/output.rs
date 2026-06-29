@@ -125,7 +125,7 @@ pub fn format_def_body(
     let max_chars = max_chars.unwrap_or(DEFAULT_MAX_DEF_CHARS);
 
     if max_lines == 0 && max_chars == 0 {
-        let body = lines.join("").trim_end_matches('\n').to_string();
+        let body = lines.join("\n").trim_end_matches('\n').to_string();
         let body = if line_numbers {
             add_line_numbers(&body, start_line)
         } else {
@@ -148,7 +148,7 @@ pub fn format_def_body(
         truncated = true;
     }
 
-    let mut body = selected.join("").trim_end_matches('\n').to_string();
+    let mut body = selected.join("\n").trim_end_matches('\n').to_string();
 
     if max_chars > 0 && body.len() > max_chars {
         body = format!("{}...\n", &body[..max_chars].trim_end_matches('\n'));

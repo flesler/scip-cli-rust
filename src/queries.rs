@@ -104,9 +104,9 @@ pub fn resolve_symbol(
                     if let (Some(id), Some(sym)) =
                         (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
                     {
-                        if search_name.contains(sym.split('/').next_back().unwrap_or(""))
-                            || search_name.contains(&symbols::extract_leaf_name(&sym))
-                        {
+                        let sym_name = sym.split('/').next_back().unwrap_or("");
+                        let leaf_name = symbols::extract_leaf_name(&sym);
+                        if sym_name.contains(search_name) || leaf_name.contains(search_name) {
                             let display = sql::value_to_string(&row[2]);
                             results.push((id, sym, display));
                         }
@@ -166,9 +166,9 @@ pub fn resolve_symbol(
                     if let (Some(id), Some(sym)) =
                         (sql::value_to_i64(&row[0]), sql::value_to_string(&row[1]))
                     {
-                        if search_name.contains(sym.split('/').next_back().unwrap_or(""))
-                            || search_name.contains(&symbols::extract_leaf_name(&sym))
-                        {
+                        let sym_name = sym.split('/').next_back().unwrap_or("");
+                        let leaf_name = symbols::extract_leaf_name(&sym);
+                        if sym_name.contains(search_name) || leaf_name.contains(search_name) {
                             let display = sql::value_to_string(&row[2]);
                             results.push((id, sym, display));
                         }
@@ -499,6 +499,27 @@ pub fn get_def_location(conn: &Connection, symbol_id: i64) -> Option<(String, i6
     Some((path, start, end))
 }
 
+pub fn get_symbol_location_from_mentions(conn: &Connection, symbol_id: i64) -> Option<(String, i64)> {
+    let sql_query = "SELECT d.relative_path, c.start_line
+         FROM mentions m
+         JOIN chunks c ON m.chunk_id = c.id
+         JOIN documents d ON c.document_id = d.id
+         WHERE m.symbol_id = ? AND m.role = 0
+         LIMIT 1";
+    let row = sql::query_one(
+        conn,
+        sql_query,
+        &[&symbol_id as &dyn rusqlite::types::ToSql],
+    )
+    .ok()??;
+    if row.len() < 2 {
+        return None;
+    }
+    let path = sql::value_to_string(&row[0])?;
+    let line = sql::value_to_i64(&row[1])?;
+    Some((path, line))
+}
+
 pub fn resolve_document_path(conn: &Connection, symbol_str: &str) -> Option<String> {
     let extracted = symbols::extract_file_path_from_symbol(symbol_str)?;
 
@@ -628,19 +649,34 @@ pub fn get_deps_for_symbol(
 ) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
     let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
 
+    // First get the definition range for this symbol
+    let def_range = sql::query_all(
+        conn,
+        "SELECT document_id, start_line, end_line FROM defn_enclosing_ranges WHERE symbol_id = ? LIMIT 1",
+        &[&symbol_id as &dyn rusqlite::types::ToSql],
+    )?;
+
+    if def_range.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let doc_id = sql::value_to_i64(&def_range[0][0]).unwrap_or(0);
+    let start_line = sql::value_to_i64(&def_range[0][1]).unwrap_or(0);
+    let end_line = sql::value_to_i64(&def_range[0][2]).unwrap_or(0);
+
     let sql_query = format!(
-        "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, d.relative_path, der.start_line
+        "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, def_d.relative_path, def_der.start_line
          FROM mentions m
          JOIN chunks c ON m.chunk_id = c.id
-         JOIN documents d ON c.document_id = d.id
-         LEFT JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
          JOIN global_symbols gs ON m.symbol_id = gs.id
-         WHERE m.role = 0
-           AND c.document_id IN (
-               SELECT document_id FROM defn_enclosing_ranges WHERE symbol_id = ?
-           )
+         LEFT JOIN defn_enclosing_ranges def_der ON def_der.symbol_id = gs.id
+         LEFT JOIN documents def_d ON def_der.document_id = def_d.id
+         WHERE c.document_id = ?
+           AND c.start_line <= ?
+           AND c.end_line >= ?
+           AND m.role != 1
            AND gs.id != ?
-         ORDER BY d.relative_path, der.start_line
+         ORDER BY gs.symbol
          {}",
         limit_clause
     );
@@ -649,7 +685,9 @@ pub fn get_deps_for_symbol(
         conn,
         &sql_query,
         &[
-            &symbol_id as &dyn rusqlite::types::ToSql,
+            &doc_id as &dyn rusqlite::types::ToSql,
+            &end_line as &dyn rusqlite::types::ToSql,
+            &start_line as &dyn rusqlite::types::ToSql,
             &symbol_id as &dyn rusqlite::types::ToSql,
         ],
     )?;
@@ -678,17 +716,21 @@ pub fn get_deps_for_file(
     let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
 
     let sql_query = format!(
-        "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, d.relative_path, der.start_line
+        "SELECT DISTINCT gs.id, gs.symbol, gs.display_name, def_d.relative_path, def_der.start_line
          FROM mentions m
          JOIN chunks c ON m.chunk_id = c.id
-         JOIN documents d ON c.document_id = d.id
-         LEFT JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
          JOIN global_symbols gs ON m.symbol_id = gs.id
-         WHERE m.role = 0
-           AND c.document_id IN (
+         LEFT JOIN defn_enclosing_ranges def_der ON def_der.symbol_id = gs.id
+         LEFT JOIN documents def_d ON def_der.document_id = def_d.id
+         WHERE c.document_id IN (
                SELECT id FROM documents WHERE relative_path = ?
            )
-         ORDER BY d.relative_path, der.start_line
+           AND m.role != 1
+           AND gs.id NOT IN (
+               SELECT der2.symbol_id FROM defn_enclosing_ranges der2
+               WHERE der2.document_id = c.document_id
+           )
+         ORDER BY gs.symbol
          {}",
         limit_clause
     );

@@ -22,6 +22,9 @@ pub fn main(file: String, limit: usize, path: Option<String>) -> Result<()> {
     let symbols = output::limit_and_warn(symbols, limit, "symbols");
 
     for (_id, symbol, display, start_line, end_line) in symbols {
+        if symbol.ends_with('/') {
+            continue;
+        }
         let name = display.unwrap_or_else(|| crate::symbols::extract_leaf_name(&symbol));
         let kind = crate::symbols::infer_kind(&symbol);
 

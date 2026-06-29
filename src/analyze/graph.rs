@@ -38,7 +38,6 @@ fn tarjan_sccs(graph: &HashMap<String, Vec<String>>, nodes: &HashSet<String>) ->
     let mut lowlink = HashMap::new();
     let mut sccs = Vec::new();
 
-    #[allow(clippy::too_many_arguments)]
     fn strongconnect(
         vertex: &str,
         graph: &HashMap<String, Vec<String>>,

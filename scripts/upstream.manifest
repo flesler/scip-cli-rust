@@ -1,0 +1,12 @@
+# Upstream mirror manifest for flesler/scip-cli.
+# Consumed by scripts/sync-upstream.sh — allowlisted paths only.
+#
+# Format per line: <upstream-path>|<dest-path>|<overlay>
+#   overlay: optional basename under scripts/overlays/ (without .sed)
+
+scip_cli/SKILL.md|src/commands/SKILL.md|skill-rust
+tests/fixtures|tests/fixtures|
+.github/ISSUE_TEMPLATE|.github/ISSUE_TEMPLATE|
+CODE_OF_CONDUCT.md|CODE_OF_CONDUCT.md|
+SECURITY.md|SECURITY.md|
+LICENSE|LICENSE|
