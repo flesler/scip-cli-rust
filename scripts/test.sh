@@ -1,9 +1,16 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+# Publish gate: fmt, clippy, full test suite.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT}"
 
-cd "$(dirname "$0")/.."
+echo "Running cargo fmt --check..."
+cargo fmt --check
 
-echo "Running tests..."
-python -m pytest tests/ -v
+echo "Running cargo clippy..."
+cargo clippy --all-targets --all-features -- -D warnings
 
-echo "Tests passed!"
+echo "Running cargo test..."
+cargo test
+
+echo "All checks passed!"

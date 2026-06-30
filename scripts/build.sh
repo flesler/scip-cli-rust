@@ -1,13 +1,12 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT}"
 
-cd "$(dirname "$0")/.."
+echo "Building release binary..."
+cargo build --release
 
-echo "Cleaning old builds..."
-rm -rf dist/ build/ *.egg-info/
-
-echo "Building package..."
-python -m build
+echo "Verifying crate package..."
+cargo package --quiet
 
 echo "Build complete!"
-ls -la dist/
