@@ -1,7 +1,6 @@
 //! Tests for the --freq flag on the symbols command
 
-#![allow(clippy::all)]
-
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 // Test the frequency counting and sorting logic directly
@@ -25,7 +24,7 @@ fn test_frequency_counting() {
 fn test_sort_by_frequency_descending() {
     let mut items = [("baz", 1), ("foo", 3), ("bar", 2)];
 
-    items.sort_by(|a, b| b.1.cmp(&a.1));
+    items.sort_by_key(|b| Reverse(b.1));
 
     assert_eq!(items[0].0, "foo");
     assert_eq!(items[0].1, 3);
@@ -50,7 +49,7 @@ fn test_secondary_sort_by_name_for_ties() {
 fn test_combined_frequency_and_alphabetical_sort() {
     let mut items = [("zebra", 2), ("foo", 3), ("alpha", 2), ("bar", 1)];
 
-    items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    items.sort_by(|a, b| Reverse(b.1).cmp(&Reverse(a.1)).then_with(|| a.0.cmp(b.0)));
 
     assert_eq!(items[0].0, "foo"); // freq 3
     assert_eq!(items[0].1, 3);

@@ -1,0 +1,5 @@
+[lints.clippy]
+# Allow certain patterns in test code
+unnecessary_sort_by = "allow"
+useless_vec = "allow"
+needless_borrow = "allow"

@@ -1,0 +1,4 @@
+# Allow certain lints in test code for pragmatism
+allow-unwrap-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
