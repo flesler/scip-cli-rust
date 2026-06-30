@@ -1,6 +1,6 @@
+use rusqlite::Connection;
 use scip_cli::analyze::graph::{fetch_file_edges, find_longer_cycles};
 use scip_cli::sql::initialize_schema;
-use rusqlite::Connection;
 
 fn setup_test_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
@@ -12,32 +12,44 @@ fn insert_document(conn: &Connection, id: i64, path: &str) {
     conn.execute(
         "INSERT INTO documents (id, relative_path) VALUES (?1, ?2)",
         rusqlite::params![id, path],
-    ).unwrap();
+    )
+    .unwrap();
 }
 
 fn insert_symbol(conn: &Connection, id: i64, symbol: &str, display_name: &str, kind: i64) {
     conn.execute(
         "INSERT INTO global_symbols (id, symbol, display_name, kind) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![id, symbol, display_name, kind],
-    ).unwrap();
+    )
+    .unwrap();
 }
 
 fn insert_chunk(conn: &Connection, id: i64, document_id: i64, start_line: i64, end_line: i64) {
     conn.execute(
         "INSERT INTO chunks (id, document_id, start_line, end_line) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![id, document_id, start_line, end_line],
-    ).unwrap();
+    )
+    .unwrap();
 }
 
 fn insert_mention(conn: &Connection, chunk_id: i64, symbol_id: i64, role: i64) {
     conn.execute(
         "INSERT INTO mentions (chunk_id, symbol_id, role) VALUES (?1, ?2, ?3)",
         rusqlite::params![chunk_id, symbol_id, role],
-    ).unwrap();
+    )
+    .unwrap();
 }
 
-fn insert_defn_range(conn: &Connection, id: i64, document_id: i64, symbol_id: i64,
-                     start_line: i64, start_char: i64, end_line: i64, end_char: i64) {
+fn insert_defn_range(
+    conn: &Connection,
+    id: i64,
+    document_id: i64,
+    symbol_id: i64,
+    start_line: i64,
+    start_char: i64,
+    end_line: i64,
+    end_char: i64,
+) {
     conn.execute(
         "INSERT INTO defn_enclosing_ranges (id, document_id, symbol_id, start_line, start_char, end_line, end_char)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -78,8 +90,20 @@ fn test_fetch_file_edges() {
     insert_document(&conn, 2, "file2.ts");
 
     // Create symbols
-    insert_symbol(&conn, 1, "scip-typescript npm test 1.0 file1.ts/symbol1()", "symbol1", 12);
-    insert_symbol(&conn, 2, "scip-typescript npm test 1.0 file2.ts/symbol2()", "symbol2", 12);
+    insert_symbol(
+        &conn,
+        1,
+        "scip-typescript npm test 1.0 file1.ts/symbol1()",
+        "symbol1",
+        12,
+    );
+    insert_symbol(
+        &conn,
+        2,
+        "scip-typescript npm test 1.0 file2.ts/symbol2()",
+        "symbol2",
+        12,
+    );
 
     // Create chunks
     insert_chunk(&conn, 1, 1, 0, 10);
@@ -109,7 +133,13 @@ fn test_no_self_references() {
     insert_document(&conn, 1, "file1.ts");
 
     // Create symbol
-    insert_symbol(&conn, 1, "scip-typescript npm test 1.0 file1.ts/symbol1()", "symbol1", 12);
+    insert_symbol(
+        &conn,
+        1,
+        "scip-typescript npm test 1.0 file1.ts/symbol1()",
+        "symbol1",
+        12,
+    );
 
     // Create chunk
     insert_chunk(&conn, 1, 1, 0, 10);

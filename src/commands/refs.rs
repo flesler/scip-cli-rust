@@ -90,12 +90,14 @@ fn refs_from_chunk_groups(
 
             for line_idx in (start_line - offset)..=(end_line - offset).min(lines.len() as i64 - 1)
             {
-                if line_idx >= 0 && (line_idx as usize) < lines.len()
-                    && leaf_appears_on_line(leaf, &lines[line_idx as usize]) {
-                        results.push((rel_path.clone(), line_idx + offset + 1));
-                        found = true;
-                        break;
-                    }
+                if line_idx >= 0
+                    && (line_idx as usize) < lines.len()
+                    && leaf_appears_on_line(leaf, &lines[line_idx as usize])
+                {
+                    results.push((rel_path.clone(), line_idx + offset + 1));
+                    found = true;
+                    break;
+                }
             }
             if !found {
                 results.push((rel_path.clone(), start_line + 1));
@@ -172,18 +174,18 @@ pub fn get_exact_refs(
             }
         }
 
-    let mut batch_refs = refs_from_chunk_groups(&by_doc, project_root, &leaf);
-    batch_refs.sort();
-    for ref_pair in batch_refs {
-        if seen.contains(&ref_pair) {
-            continue;
+        let mut batch_refs = refs_from_chunk_groups(&by_doc, project_root, &leaf);
+        batch_refs.sort();
+        for ref_pair in batch_refs {
+            if seen.contains(&ref_pair) {
+                continue;
+            }
+            seen.insert(ref_pair.clone());
+            results.push(ref_pair);
+            if results.len() > max_refs {
+                break;
+            }
         }
-        seen.insert(ref_pair.clone());
-        results.push(ref_pair);
-        if results.len() > max_refs {
-            break;
-        }
-    }
 
         if results.len() > max_refs || rows.len() < batch_size {
             break;

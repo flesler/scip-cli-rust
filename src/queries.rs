@@ -499,7 +499,10 @@ pub fn get_def_location(conn: &Connection, symbol_id: i64) -> Option<(String, i6
     Some((path, start, end))
 }
 
-pub fn get_symbol_location_from_mentions(conn: &Connection, symbol_id: i64) -> Option<(String, i64)> {
+pub fn get_symbol_location_from_mentions(
+    conn: &Connection,
+    symbol_id: i64,
+) -> Option<(String, i64)> {
     let sql_query = "SELECT d.relative_path, c.start_line
          FROM mentions m
          JOIN chunks c ON m.chunk_id = c.id

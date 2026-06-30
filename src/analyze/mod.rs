@@ -24,7 +24,14 @@ pub fn analyze_project(
     priorities: Option<&[Priority]>,
 ) -> Result<Vec<Section>> {
     let mut budget = RowBudget::new(limit);
-    analyze_project_with_budget(db, path_scope, limit, include_tests, priorities, &mut budget)
+    analyze_project_with_budget(
+        db,
+        path_scope,
+        limit,
+        include_tests,
+        priorities,
+        &mut budget,
+    )
 }
 
 pub fn analyze_project_with_budget(
@@ -102,7 +109,8 @@ pub fn analyze_project_with_budget(
         }
 
         if !budget.exhausted() {
-            let lines = project::unreferenced_symbols(db, budget.remaining, include_tests, path_scope);
+            let lines =
+                project::unreferenced_symbols(db, budget.remaining, include_tests, path_scope);
             if lines.len() == 1 && lines[0] == "(none)" {
                 sections.push(common::section(
                     &format!("[high] Unreferenced symbols (no refs){}", scope_suffix),
@@ -190,10 +198,18 @@ pub fn analyze_project_with_budget(
         }
 
         if !budget.exhausted() {
-            let lines = project::symbols_test_only_consumers(db, budget.remaining, include_tests, path_scope);
+            let lines = project::symbols_test_only_consumers(
+                db,
+                budget.remaining,
+                include_tests,
+                path_scope,
+            );
             if lines.len() == 1 && lines[0] == "(none)" {
                 sections.push(common::section(
-                    &format!("[low] Test-only consumers (index may miss same-file calls){}", scope_suffix),
+                    &format!(
+                        "[low] Test-only consumers (index may miss same-file calls){}",
+                        scope_suffix
+                    ),
                     lines,
                     None,
                 ));
@@ -201,7 +217,10 @@ pub fn analyze_project_with_budget(
                 let truncated = lines[..lines.len().min(budget.remaining)].to_vec();
                 budget.consume(truncated.len());
                 sections.push(common::section(
-                    &format!("[low] Test-only consumers (index may miss same-file calls){}", scope_suffix),
+                    &format!(
+                        "[low] Test-only consumers (index may miss same-file calls){}",
+                        scope_suffix
+                    ),
                     truncated,
                     None,
                 ));
@@ -240,11 +259,11 @@ pub fn analyze_target(
     priorities: Option<&[Priority]>,
 ) -> Result<Vec<Section>> {
     use targets::AnalyzeKind;
-    
+
     // Use proper target resolution like Python
     let project_root = std::env::current_dir()?;
     let resolved = targets::resolve_analyze_target(db, target, &project_root, path_scope)?;
-    
+
     let mut sections = Vec::new();
 
     match resolved.kind {
@@ -265,18 +284,22 @@ pub fn analyze_target(
             // List files in directory and add summary section
             let files = targets::list_dir_files(db, scope, include_tests);
             let total = files.len();
-            
+
             // Truncate to MAX_DIR_FILES if needed
             let files_to_show = if total > targets::MAX_DIR_FILES {
                 &files[..targets::MAX_DIR_FILES]
             } else {
                 &files
             };
-            
+
             if !files.is_empty() {
                 sections.push(common::section(
                     &format!("Files in {}", scope),
-                    vec![format!("{} shown of {} indexed", files_to_show.len(), total)],
+                    vec![format!(
+                        "{} shown of {} indexed",
+                        files_to_show.len(),
+                        total
+                    )],
                     None,
                 ));
             }
@@ -313,7 +336,8 @@ pub fn analyze_target(
         AnalyzeKind::Symbol => {
             // Symbol target - resolve symbol and run symbol checks
             let symbol_name = resolved.symbol_name.as_deref().unwrap_or(target);
-            let symbols = crate::queries::resolve_symbol(db, symbol_name, None, Some(1), path_scope)?;
+            let symbols =
+                crate::queries::resolve_symbol(db, symbol_name, None, Some(1), path_scope)?;
             if let Some((symbol_id, _, _)) = symbols.first() {
                 let symbol_sections = symbol::run_all(db, *symbol_id, limit, None);
                 sections.extend(symbol_sections);

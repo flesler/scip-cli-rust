@@ -66,5 +66,6 @@ pub fn main(
             println!("{}", line);
         }
         println!();
-    }    Ok(())
+    }
+    Ok(())
 }

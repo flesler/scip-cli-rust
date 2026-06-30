@@ -50,7 +50,7 @@ fn tsconfig_covers_subdirectories(tsconfig_path: &Path) -> bool {
         Some(v) => v,
         None => return false,
     };
-    
+
     // Handle both string and array formats
     let patterns: Vec<&str> = if let Some(s) = include.as_str() {
         vec![s]
@@ -59,11 +59,13 @@ fn tsconfig_covers_subdirectories(tsconfig_path: &Path) -> bool {
     } else {
         return false;
     };
-    
+
     if patterns.is_empty() {
         return false;
     }
-    patterns.iter().any(|pattern| pattern.contains("**") || pattern.contains('/'))
+    patterns
+        .iter()
+        .any(|pattern| pattern.contains("**") || pattern.contains('/'))
 }
 
 fn walk_tsconfig_projects(root: &Path) -> Vec<PathBuf> {
@@ -136,15 +138,13 @@ pub fn discover_typescript_projects(root: &Path) -> Vec<PathBuf> {
         let mut relative: Vec<PathBuf> = discovered
             .iter()
             .filter_map(|p| {
-                p.strip_prefix(&root)
-                    .ok()
-                    .map(|r| {
-                        if r.as_os_str().is_empty() {
-                            PathBuf::from(".")
-                        } else {
-                            r.to_path_buf()
-                        }
-                    })
+                p.strip_prefix(&root).ok().map(|r| {
+                    if r.as_os_str().is_empty() {
+                        PathBuf::from(".")
+                    } else {
+                        r.to_path_buf()
+                    }
+                })
             })
             .collect();
         relative.sort();

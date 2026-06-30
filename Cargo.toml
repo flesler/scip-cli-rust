@@ -33,7 +33,11 @@ shellexpand = "3.1"
 [dev-dependencies]
 assert_cmd = "2.0"
 predicates = "3.1"
+cargo-husky = { version = "1.5", features = ["precommit-hook", "user-hooks"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
+
+[lints.clippy]
+too_many_arguments = "allow"

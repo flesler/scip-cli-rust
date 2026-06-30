@@ -11,7 +11,11 @@ fn is_qualified_pattern(pattern: &str) -> bool {
     pattern.contains('.') && !pattern.contains('/') && !pattern.contains('*')
 }
 
-fn resolve_file_path(db: &rusqlite::Connection, symbol_str: &str, doc_path: Option<&str>) -> String {
+fn resolve_file_path(
+    db: &rusqlite::Connection,
+    symbol_str: &str,
+    doc_path: Option<&str>,
+) -> String {
     if let Some(dp) = doc_path {
         return dp.to_string();
     }
@@ -31,7 +35,9 @@ fn is_noisy_symbol(symbol_str: &str) -> bool {
     if symbol_str.ends_with("/__init__:") {
         return true;
     }
-    if symbol_str.contains("typeLiteral") && symbols::infer_kind(symbol_str) != symbols::SymbolKind::Property {
+    if symbol_str.contains("typeLiteral")
+        && symbols::infer_kind(symbol_str) != symbols::SymbolKind::Property
+    {
         return true;
     }
     symbol_str.contains(").(")
@@ -61,7 +67,8 @@ pub fn main(
 
     for pat in &pattern {
         if is_qualified_pattern(pat) {
-            let syms = queries::resolve_symbol(&db, pat, kind.as_deref(), Some(limit + 1), path_scope)?;
+            let syms =
+                queries::resolve_symbol(&db, pat, kind.as_deref(), Some(limit + 1), path_scope)?;
             if !syms.is_empty() {
                 resolved_symbols.extend(syms);
                 continue;
@@ -111,7 +118,8 @@ pub fn main(
     let rows = sql::query_all(&db, &sql_query, &param_refs)?;
 
     if rows.is_empty() && resolved_symbols.is_empty() {
-        let pattern_str = pattern.iter()
+        let pattern_str = pattern
+            .iter()
             .map(|p| format!("'{}'", p))
             .collect::<Vec<_>>()
             .join(" or ");
@@ -147,7 +155,9 @@ pub fn main(
         let kind_display = symbols::infer_kind(&symbol_str).to_string();
         let symbol_name = symbols::extract_leaf_name(&symbol_str);
 
-        let (file_path, line) = if let Some((p, s, _)) = source::resolve_def_location(&db, &project_root, symbol_id, &symbol_str) {
+        let (file_path, line) = if let Some((p, s, _)) =
+            source::resolve_def_location(&db, &project_root, symbol_id, &symbol_str)
+        {
             (p, format!("{}", s + 1))
         } else {
             let fp = resolve_file_path(&db, &symbol_str, doc_path.as_deref());
@@ -167,7 +177,8 @@ pub fn main(
     let final_results = if !resolved_symbols.is_empty() {
         let prefill = build_symbol_results(&db, &project_root, resolved_symbols.clone());
         let prefill = output::limit_and_warn(prefill, limit, "results");
-        let seen: std::collections::HashSet<(String, String)> = prefill.iter()
+        let seen: std::collections::HashSet<(String, String)> = prefill
+            .iter()
             .map(|(p, l, _, _)| (p.clone(), l.clone()))
             .collect();
         let mut merged = prefill;
@@ -190,16 +201,21 @@ fn build_symbol_results(
     project_root: &std::path::Path,
     symbols: Vec<(i64, String, Option<String>)>,
 ) -> Vec<(String, String, String, String)> {
-    symbols.into_iter().map(|(id, sym, _)| {
-        let kind = symbols::infer_kind(&sym).to_string();
-        let name = symbols::extract_leaf_name(&sym);
-        if let Some((path, start_line, _)) = source::resolve_def_location(db, project_root, id, &sym) {
-            (path, format!("{}", start_line + 1), kind, name)
-        } else {
-            let fp = resolve_file_path(db, &sym, None);
-            (fp, "?".to_string(), kind, name)
-        }
-    }).collect()
+    symbols
+        .into_iter()
+        .map(|(id, sym, _)| {
+            let kind = symbols::infer_kind(&sym).to_string();
+            let name = symbols::extract_leaf_name(&sym);
+            if let Some((path, start_line, _)) =
+                source::resolve_def_location(db, project_root, id, &sym)
+            {
+                (path, format!("{}", start_line + 1), kind, name)
+            } else {
+                let fp = resolve_file_path(db, &sym, None);
+                (fp, "?".to_string(), kind, name)
+            }
+        })
+        .collect()
 }
 
 fn print_results(
@@ -219,7 +235,8 @@ fn print_formatted_results(
     paths_only: bool,
 ) {
     if paths_only {
-        let mut unique_paths: Vec<String> = results.into_iter()
+        let mut unique_paths: Vec<String> = results
+            .into_iter()
             .filter_map(|(p, _, _, _)| if p != "?" { Some(p) } else { None })
             .collect::<std::collections::HashSet<_>>()
             .into_iter()

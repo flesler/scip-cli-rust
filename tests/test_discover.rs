@@ -66,7 +66,10 @@ fn test_broad_root_tsconfig_includes_repo_root() {
     );
 
     let projects = discover_typescript_projects(tmp_dir.path());
-    assert_eq!(projects, vec![PathBuf::from("."), PathBuf::from("packages/api")]);
+    assert_eq!(
+        projects,
+        vec![PathBuf::from("."), PathBuf::from("packages/api")]
+    );
 }
 
 #[test]
@@ -141,7 +144,10 @@ fn test_narrow_root_tsconfig_is_skipped() {
         r#"{"include": ["*.ts", "types"]}"#,
     );
     let projects = vec![PathBuf::from("packages/api")];
-    assert!(!should_index_root_alongside_projects(tmp_dir.path(), &projects));
+    assert!(!should_index_root_alongside_projects(
+        tmp_dir.path(),
+        &projects
+    ));
 }
 
 #[test]
@@ -152,7 +158,10 @@ fn test_broad_root_tsconfig_is_included() {
         r#"{"include": ["packages/**/*.ts"]}"#,
     );
     let projects = vec![PathBuf::from("packages/api")];
-    assert!(should_index_root_alongside_projects(tmp_dir.path(), &projects));
+    assert!(should_index_root_alongside_projects(
+        tmp_dir.path(),
+        &projects
+    ));
 }
 
 #[test]
@@ -160,5 +169,8 @@ fn test_empty_include_is_not_broad() {
     let tmp_dir = TempDir::new().unwrap();
     write_file(&tmp_dir.path().join("tsconfig.json"), r#"{"include": []}"#);
     let projects = vec![PathBuf::from("packages/api")];
-    assert!(!should_index_root_alongside_projects(tmp_dir.path(), &projects));
+    assert!(!should_index_root_alongside_projects(
+        tmp_dir.path(),
+        &projects
+    ));
 }

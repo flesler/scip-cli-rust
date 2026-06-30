@@ -42,7 +42,7 @@ fn test_reads_values() {
         "onlyIndexRoots": true
     }"#;
     fs::write(&config_path, config_content).unwrap();
-    
+
     let settings = load_project_config(tmp_dir.path()).unwrap();
     assert_eq!(settings.max_heap_mb, Some(12288));
     assert_eq!(settings.index_roots, vec!["packages/api".to_string()]);
@@ -54,7 +54,7 @@ fn test_resolves_relative_paths() {
     let tmp_dir = TempDir::new().unwrap();
     let api_dir = tmp_dir.path().join("packages").join("api");
     fs::create_dir_all(&api_dir).unwrap();
-    
+
     let mut settings = load_project_config(tmp_dir.path()).unwrap();
     settings.index_roots = vec!["packages/api".to_string()];
     let roots = resolve_index_roots(tmp_dir.path(), &settings).unwrap();
