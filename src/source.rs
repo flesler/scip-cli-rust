@@ -49,7 +49,16 @@ pub fn read_source_lines(
     let content = fs::read_to_string(&full_path).ok()?;
     let lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
     match (start_line, end_line) {
-        (Some(s), Some(e)) => Some(lines[s..=e.min(lines.len().saturating_sub(1))].to_vec()),
+        (Some(s), Some(e)) => {
+            if s >= lines.len() {
+                return Some(vec![]);
+            }
+            let end = e.min(lines.len().saturating_sub(1));
+            if s > end {
+                return Some(vec![]);
+            }
+            Some(lines[s..=end].to_vec())
+        }
         _ => Some(lines),
     }
 }

@@ -15,12 +15,30 @@ fn leaf_appears_on_line(leaf: &str, line: &str) -> bool {
         return false;
     }
     let is_word_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '`';
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
     let mut search_from = 0;
     while let Some(pos) = line[search_from..].find(leaf) {
         let abs_pos = search_from + pos;
-        let before_ok = abs_pos == 0 || !is_word_char(line.as_bytes()[abs_pos - 1] as char);
+        let before_ok = if abs_pos == 0 {
+            true
+        } else {
+            let before_char = chars
+                .iter()
+                .rev()
+                .find(|(idx, _)| *idx < abs_pos)
+                .map(|(_, c)| *c);
+            before_char.is_none_or(|c| !is_word_char(c))
+        };
         let after_pos = abs_pos + leaf.len();
-        let after_ok = after_pos >= line.len() || !is_word_char(line.as_bytes()[after_pos] as char);
+        let after_ok = if after_pos >= line.len() {
+            true
+        } else {
+            let after_char = chars
+                .iter()
+                .find(|(idx, _)| *idx >= after_pos)
+                .map(|(_, c)| *c);
+            after_char.is_none_or(|c| !is_word_char(c))
+        };
         if before_ok && after_ok {
             return true;
         }

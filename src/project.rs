@@ -33,14 +33,14 @@ pub fn find_project_root_and_language(
         if d.join("package.json").exists() || d.join("tsconfig.json").exists() {
             return Some((d.clone(), Language::TypeScript));
         }
+        if d.join("Cargo.toml").exists() {
+            return Some((d.clone(), Language::Rust));
+        }
         if d.join("pyproject.toml").exists() || d.join("setup.py").exists() {
             return Some((d.clone(), Language::Python));
         }
         if d.join("go.mod").exists() {
             return Some((d.clone(), Language::Golang));
-        }
-        if d.join("Cargo.toml").exists() {
-            return Some((d.clone(), Language::Rust));
         }
         if !d.pop() {
             break;

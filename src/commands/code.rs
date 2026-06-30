@@ -125,8 +125,8 @@ pub fn main(
                 Some(lines),
                 start_line,
                 end_line,
-                if full { None } else { max_lines },
-                if full { None } else { Some(0) },
+                if full { Some(0) } else { max_lines },
+                if full { Some(0) } else { None },
                 offset,
                 line_numbers,
             );

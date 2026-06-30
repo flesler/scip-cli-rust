@@ -22,7 +22,7 @@ mod symbols;
 mod targets;
 
 #[derive(Parser)]
-#[command(name = "scip-cli", version = "2.3.0", author = "Ariel Flesler")]
+#[command(name = "scip-cli", version = env!("CARGO_PKG_VERSION"), author = "Ariel Flesler")]
 #[command(about = "Fast code intelligence via SCIP indexes")]
 #[command(after_help = "AI agents: run 'scip-cli skill' for quick reference")]
 struct Cli {

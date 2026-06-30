@@ -11,6 +11,8 @@ fn test_source_extensions_are_files() {
     assert!(looks_like_file_target("helper.ts"));
     assert!(looks_like_file_target("index.tsx"));
     assert!(looks_like_file_target("module.py"));
+    assert!(looks_like_file_target("main.go"));
+    assert!(looks_like_file_target("lib.rs"));
 }
 
 #[test]

@@ -51,7 +51,6 @@ pub fn merge_sqlite_indexes(part_paths: &[PathBuf], output_path: &Path) -> anyho
         remaining = &remaining[batch_end..];
     }
 
-    dest.execute_batch("COMMIT")?;
     Ok(())
 }
 
@@ -59,11 +58,8 @@ fn merge_attached_sources(dest: &Connection, part_paths: &[PathBuf]) -> anyhow::
     let mut aliases: Vec<String> = Vec::new();
     for (index, part_path) in part_paths.iter().enumerate() {
         let alias = format!("src{}", index);
-        dest.execute_batch(&format!(
-            "ATTACH DATABASE '{}' AS {}",
-            part_path.display(),
-            alias
-        ))?;
+        let escaped_path = part_path.display().to_string().replace('\'', "''");
+        dest.execute_batch(&format!("ATTACH DATABASE '{}' AS {}", escaped_path, alias))?;
         aliases.push(alias);
     }
 

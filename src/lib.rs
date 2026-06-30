@@ -198,11 +198,22 @@ mod tests {
     }
 
     #[test]
-    fn test_source_read_source_lines_nonexistent() {
+    fn test_find_project_root_typescript_over_rust() {
         let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path();
+        let root = temp_dir.path();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let (_, lang) = project::find_project_root_and_language(Some(root)).unwrap();
+        assert_eq!(lang, project::Language::TypeScript);
+    }
 
-        let result = source::read_source_lines(project_root, "nonexistent.ts", None, None);
-        assert!(result.is_none());
+    #[test]
+    fn test_find_project_root_rust_over_python() {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path();
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+        let (_, lang) = project::find_project_root_and_language(Some(root)).unwrap();
+        assert_eq!(lang, project::Language::Rust);
     }
 }

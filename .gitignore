@@ -1,30 +1,21 @@
-# Python
+# Rust
+/target/
+**/*.rs.bk
+
+# Python leftovers (pre-migration)
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual environments
+.venv/
 venv/
-ENV/
-env/
-.venv
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# SQLite / index artifacts
+*.db
+*.db-*
 
 # IDE
 .vscode/
@@ -36,22 +27,18 @@ env/
 # OS
 .DS_Store
 Thumbs.db
-*.db
 
 # Env/secrets
 .env
 
-# Pytest
-.pytest_cache/
-
-# Project specific
-TODO.md
-dogfood.md
-
-# Local-only dev scripts (repo-specific smoke harnesses)
-scripts/deep-smoke.sh
+# Local caches
+.cache/
 tmp/
 
-# Rust
-/target/
-Cargo.lock
+# Project-specific (local notes — not shipped)
+TODO.md
+dogfood.md
+migration-problems.md
+
+# Local-only dev scripts
+scripts/deep-smoke.sh

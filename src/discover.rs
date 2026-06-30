@@ -229,6 +229,16 @@ pub fn discover_golang_modules(root: &Path) -> Vec<PathBuf> {
     modules
 }
 
+pub fn discover_python_projects(root: &Path) -> Vec<PathBuf> {
+    let mut projects = walk_marker_files(root, &["pyproject.toml", "setup.py"]);
+    if projects.is_empty() {
+        return vec![PathBuf::from(".")];
+    }
+    projects.sort();
+    projects.dedup();
+    projects
+}
+
 pub fn discover_rust_crates(root: &Path) -> Vec<PathBuf> {
     let mut crates = walk_marker_files(root, &["Cargo.toml"]);
     if crates.is_empty() {

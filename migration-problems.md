@@ -1,180 +1,103 @@
 # Migration Problems
 
-## Rust API Limitations
+**Only** unexpected walls: things that blindsided us, burned time, and weren't obvious from reading the Python source. Not a TODO, not a fix list, not "we forgot to port X."
 
-### 1. `regex` crate doesn't support lookbehind assertions
-- **Problem**: Python's `_leaf_appears_on_line` uses regex pattern `(?<![\w$`]){re.escape(leaf)}(?![\w$`])` with negative lookbehind/lookahead
-- **Impact**: Rust's `regex` crate explicitly doesn't support lookbehind (`(?<!...)`) due to performance guarantees
-- **Time Lost**: ~15 min
-- **Workaround**: Manually implemented word boundary checks by iterating through matches and checking characters before/after each position
+---
 
-### 2. `reqwest::blocking::Response` has no `into_reader()` method
-- **Problem**: Wrote `response.into_reader().read_to_end(&mut data)?` but the method doesn't exist
-- **Impact**: Had to check reqwest docs and discover `.bytes()` is the correct API
-- **Time Lost**: ~2 min
-- **Workaround**: Changed to `response.bytes()?` which returns `Bytes` directly
+## Rust stdlib / ecosystem ≠ Python intuition
 
-### 3. Rust enums don't auto-implement `Display` or `Debug`
-- **Problem**: Tried to use `lang.to_string()` and `{:?}` formatting on custom enums
-- **Impact**: Compilation errors for every enum that needs string representation
-- **Time Lost**: ~5 min across multiple files
-- **Workaround**: Either implement the traits manually or use existing `as_str()` methods
+### 1. `regex` crate has no lookbehind
+Python: `(?<![\w$`]){leaf}(?![\w$`])`. Rust `regex` rejects `(?<!...)` by design. Had to hand-roll word-boundary checks.
 
-### 4. `HashMap::new()` is not const
-- **Problem**: `static RESOLVED_PATHS: Mutex<HashMap<...>> = Mutex::new(HashMap::new())` failed to compile
-- **Impact**: Static initialization requires const expressions
-- **Time Lost**: ~3 min
-- **Workaround**: Wrapped in `LazyLock::new(|| ...)` for thread-safe lazy initialization
+### 2. `reqwest::blocking::Response` has no `into_reader()`
+Wrote `into_reader().read_to_end()` from habit; API is `.bytes()`.
 
-## Type System Surprises
+### 3. `anyhow::bail!` prefixes `"Error: "`
+Python prints the message bare. Parity tests caught it — can't use `bail!` for user-facing CLI errors.
 
-### 5. `?` operator precedence with references
-- **Problem**: `*s?` means `*(s?)` not `(*s)?` — the `?` binds tighter than dereference
-- **Impact**: Confusing compiler errors when working with `&Option<T>`
-- **Time Lost**: ~2 min
-- **Workaround**: Use explicit parentheses: `(*opt)?`
+### 4. `HashMap::new()` is not `const`
+`static X: Mutex<HashMap<...>> = Mutex::new(HashMap::new())` won't compile. Need `LazyLock` / `OnceLock`.
 
-### 6. Temporary values dropped while borrowed
-- **Problem**: `params.push(&(limit * 5) as &dyn ToSql)` created temporary `i64` that was dropped immediately
-- **Impact**: Lifetime errors in SQL parameter building
-- **Time Lost**: ~5 min, affected 8+ locations
-- **Workaround**: Bind computed values to variables first: `let val = (limit * 5) as i64; params.push(&val as ...)`
+### 5. Custom enums don't get `Display` / `Debug` for free
+Python enums stringify casually; Rust needs explicit impls or `as_str()`.
 
-### 7. Closure lifetime bounds in trait objects
-- **Problem**: `Box<dyn Fn(&Connection, usize) -> Vec<String>>` rejected closures that captured `&str` references
-- **Impact**: Couldn't build check functions that referenced file paths
-- **Time Lost**: ~4 min
-- **Workaround**: Added lifetime parameter: `Box<dyn Fn(...) -> ... + 'a>` and `Check<'a>`
+### 6. `str::as_str()` is unstable; `&str` has no `as_str()`
+`args.iter().map(|s| s.as_str())` fails on stable. Use `&**s` or `.as_ref()`.
 
-### 8. `to_string_lossy()` returns temporary `Cow<str>`
-- **Problem**: `vec!["...", path.to_string_lossy().as_ref()]` — the `Cow` is dropped before the vec is used
-- **Impact**: Borrow checker errors when building command arguments
-- **Time Lost**: ~2 min
-- **Workaround**: Bind to variable first: `let s = path.to_string_lossy(); vec!["...", s.as_ref()]`
+---
 
-## Python vs Rust Behavior Differences
+## Borrow checker / type system traps
 
-### 9. Python's `resolve_analyze_target` is more complex than file extension checking
-- **Problem**: Initially implemented `analyze_target` as "if ends with `.ts` then file, else symbol"
-- **Impact**: `analyze Widget` ran symbol checks instead of file checks (Python resolves "Widget" to `src/widget.ts`)
-- **Time Lost**: ~10 min
-- **Root Cause**: Python uses `resolve_file()` to check if a name matches an indexed file, not just extension matching
-- **Workaround**: Implemented full `resolve_analyze_target()` with filesystem and database lookups
+### 7. `*opt?` binds as `*(opt?)`, not `(*opt)?`
+Compiler error on `&Option<T>` deref looked like a type bug; needed parentheses.
 
-### 10. Python's `resolve_symbol` fallback containment check is backwards from what you'd expect
-- **Problem**: Rust checked `search_name.contains(sym_leaf)` but Python checks `sym_leaf.contains(search_name)`
-- **Impact**: `deps io` found no results in Rust but worked in Python
-- **Time Lost**: ~10 min
-- **Root Cause**: Python's fallback logic: "does the symbol name contain the search term?" not "does the search term contain the symbol name?"
-- **Workaround**: Reversed the containment check
+### 8. Temporaries die while still borrowed
+`params.push(&(limit * 5) as &dyn ToSql)` — the `i64` is dropped before SQLite runs the query. Hit 8+ call sites.
 
-### 11. Python doesn't show prefices for bottlenecks/hotspots/coupling sections
-- **Problem**: Rust showed "Files with high change frequency" preface for Hotspots, Python didn't
-- **Impact**: Output mismatch in parity tests
-- **Time Lost**: ~5 min
-- **Root Cause**: Python's `FALSE_POSITIVE_PREFACES` dict only has entries for dead_exports, unreferenced, same_file_only, stale_types, cycles, dead_in_file, unreferenced_in_file — not for low-priority sections
-- **Workaround**: Removed prefices from Rust's low-priority sections
+### 9. `to_string_lossy()` returns a temporary `Cow<str>`
+`vec![path.to_string_lossy().as_ref()]` — Cow dropped before `Command` runs.
 
-### 12. Budget sharing between project and file checks
-- **Problem**: Python creates one `RowBudget` and passes it through both project and file checks; Rust created separate budgets
-- **Impact**: Rust showed more sections than Python when budget should have been exhausted
-- **Time Lost**: ~8 min
-- **Root Cause**: `file::run_all` didn't accept a budget parameter, always created its own
-- **Workaround**: Added `budget: Option<&mut RowBudget>` parameter to `file::run_all` and shared budget from `analyze_target`
+### 10. `Option::map` moves the Option
+`budget.map(|b| b.remaining)` then reuse `budget` → "use of moved value". Need `.as_ref().map(...)`.
 
-### 13. Directory targets need file listing and per-file checks
-- **Problem**: Rust's `analyze_target` for directories only ran project-level checks
-- **Impact**: Missing "Files in {scope}" section and per-file analysis
-- **Time Lost**: ~5 min
-- **Root Cause**: Python's `_dir_sections` lists files, adds summary section, then runs file checks for each
-- **Workaround**: Added file listing, summary section, and per-file `file::run_all` calls
+### 11. `Box<dyn Fn(...)>` needs explicit lifetimes for captured `&str`
+Closures capturing file-path slices wouldn't coerce without `+ 'a` on the trait object.
 
-## Unexpected Edge Cases
+### 12. `Vec` / `format!` can't live in `static` test tables
+`static CASES: &[Case] = &[Case { args: vec![...] }]` and `vec!["search", &format!(...)]` both fail — not const, not `'static`. Need `fn parity_cases() -> Vec<Case>` and string literals.
 
-### 14. `strip_prefix` can return empty path
-- **Problem**: `discover_typescript_projects` returned both `""` and `"."` for root directory
-- **Impact**: scip-typescript failed with "no files got indexed" for empty string project
-- **Time Lost**: ~15 min (required debug output to trace)
-- **Root Cause**: `Path::strip_prefix` returns empty path when stripping the entire path
-- **Workaround**: Check `if path.as_os_str().is_empty() { PathBuf::from(".") } else { path }`
+---
 
-### 15. Directory walk filter excluded root when it starts with `.`
-- **Problem**: `filter_entry` checked `!name.starts_with('.')` which excluded test temp directories like `.tmpqCWLVK`
-- **Impact**: Tests couldn't create temp directories
-- **Time Lost**: ~10 min
-- **Root Cause**: Filter to skip hidden directories must exempt the root itself
-- **Workaround**: Added `if e.path() == root { return true; }` before the hidden check
+## Strings: Python is Unicode-aware, Rust `str` is bytes
 
-### 16. tsconfig `include` can be string or array
-- **Problem**: Rust only handled `"include": ["pattern"]` but not `"include": "pattern"`
-- **Impact**: Some tsconfig.json files weren't parsed correctly
-- **Time Lost**: ~2 min
-- **Root Cause**: TypeScript allows both formats
-- **Workaround**: Added `if let Some(s) = include.as_str() { vec![s] }` branch
+### 13. `&s[..n]` slices by **byte**, not character
+`format_def_body` truncated at `max_chars` and panicked on multi-byte UTF-8. Python `s[:n]` is code-point safe.
 
-### 17. `dedupe_nested` logic was inverted
-- **Problem**: Filtered out descendants, keeping ancestors. Python keeps descendants (more specific)
-- **Impact**: Wrong projects selected when nested tsconfigs exist
-- **Time Lost**: ~5 min
-- **Root Cause**: "Drop ancestor when descendant exists" means filter out `candidate` if any `other` starts with `candidate`
-- **Workaround**: Changed `candidate.starts_with(other)` to `other.starts_with(candidate)`
+### 14. `line.as_bytes()[i] as char` is not a character
+`leaf_appears_on_line` word-boundary check was wrong for non-ASCII. Bytes are not Unicode scalars.
 
-## Static/Const Limitations
+---
 
-### 18. `Vec` cannot be created in static context
-- **Problem**: `static CASES: &[Case] = &[Case { args: vec![...], ... }]` failed because `vec![]` is not const
-- **Impact**: Couldn't define test cases as static
-- **Time Lost**: ~3 min
-- **Workaround**: Changed to `fn parity_cases() -> Vec<Case>` that returns a new Vec each call
+## Python semantics that don't translate literally
 
-### 19. Python's `FILE_EDGES_SQL` is an f-string, Rust's is a const
-- **Problem**: Python includes `cycle_runtime_edge_sql()` filter at definition time via f-string interpolation
-- **Impact**: Rust found more cycles than Python (including type-only edges)
-- **Time Lost**: ~10 min
-- **Workaround**: Added filter at query construction time: `AND {}` with `cycle_runtime_edge_sql("gs.symbol")`
+### 15. `resolve_symbol` fallback containment is reversed from naïve reading
+Intuition: `search.contains(symbol)`. Python: `symbol.contains(search)` — `deps io` silently returned nothing until we read the source.
 
-### 20. `String::as_str()` vs unstable `str::as_str()`
-- **Problem**: `args.iter().map(|s| s.as_str())` triggered unstable feature `str_as_str`
-- **Impact**: Compilation error on stable Rust
-- **Time Lost**: ~2 min
-- **Workaround**: Changed to `|s| &**s` (explicit deref) or `s.as_ref()`
+### 16. `resolve_analyze_target` is not "has extension → file"
+`analyze Widget` resolves to `src/widget.ts` via DB/filesystem lookup, not `.ts` suffix heuristics.
 
-## Miscellaneous
+### 17. Python builds SQL with f-strings at import time; Rust uses `const` strings
+`FILE_EDGES_SQL` embeds `cycle_runtime_edge_sql()` in Python. Rust `const` can't — forgot the filter, found extra cycles in parity.
 
-### 21. `Option::map` consumes the Option
-- **Problem**: `budget.map(|b| b.remaining)` consumed `budget`, then tried to use it again
-- **Impact**: "use of moved value" error
-- **Time Lost**: ~2 min
-- **Workaround**: Use `budget.as_ref().map(|b| b.remaining)` to borrow instead of move
+### 18. `readlines()`-style output needs explicit `\n` between lines
+Rust `lines()` strips newlines; `join("")` produced one long line. Easy to miss when porting `"\n".join(lines)`.
 
-### 22. Module symbols (`.../`) shouldn't appear in user output
-- **Problem**: `symbols` command output file/module-level symbols ending with `/`
-- **Impact**: Cluttered output with implementation details
-- **Time Lost**: ~3 min
-- **Root Cause**: Python explicitly filters `symbol_str.endswith("/")` but Rust didn't
-- **Workaround**: Added `if symbol.ends_with('/') { continue; }` in output loop
+---
 
-### 23. Source lines need explicit newline joining
-- **Problem**: `lines.join("")` concatenated without newlines, producing single-line output
-- **Impact**: Code display was unreadable
-- **Time Lost**: ~2 min
-- **Root Cause**: `read_source_lines` returns lines without trailing newlines
-- **Workaround**: Changed to `lines.join("\n")`
+## Path / filesystem surprises
 
-### 24. `anyhow::bail!` adds "Error:" prefix
-- **Problem**: Rust `code` command output "Error: No symbols found" via `anyhow::bail!`, Python just prints the message
-- **Impact**: stderr mismatch in parity tests
-- **Time Lost**: ~2 min
-- **Workaround**: Use `std::process::exit(1)` after printing the message instead of `bail!`
+### 19. `Path::strip_prefix` can yield an empty path
+Root tsconfig project became `""` instead of `"."` — scip-typescript indexed zero files. Silent failure until debug logging.
 
-### 25. Duplicate `Section` struct definitions
-- **Problem**: Both `analyze/mod.rs` and `analyze/common.rs` defined `pub struct Section`
-- **Impact**: Type mismatch when extending `Vec<Section>`
-- **Time Lost**: ~3 min
-- **Workaround**: Removed duplicate in `mod.rs`, added `pub use common::Section;`
+### 20. Index cache is under `$HOME`, not the project tree
+Python `get_cache_dir()` resolves `~/.cache/scip-cli/projects/<slug>` from the canonical project root. Copying a fixture to a new directory does **not** isolate indexes — cross-language parity tests need per-session `HOME` override or you read/write the same global cache.
 
-### 26. `RowBudget` type duplication
-- **Problem**: Defined `RowBudget` in both `analyze/mod.rs` and `analyze/sections.rs`
-- **Impact**: "expected `sections::RowBudget`, found `analyze::RowBudget`" error
-- **Time Lost**: ~3 min
-- **Workaround**: Removed duplicate in `mod.rs`, added `pub use sections::RowBudget;`
+---
+
+## Test harness: pytest patterns don't exist in Rust
+
+### 21. No session-scoped fixture — one-shot setup is `OnceLock` + lazy init
+Python `conftest.py` indexes the fixture once per session (`indexed_fixture` + `tmp_path_factory`). Rust integration tests have no equivalent; need manual `static` + lazy init.
+
+### 22. No `pytest.skip()` on stable Rust
+Python skips cleanly when `npx` is missing. Rust has no built-in skip — early `return` passes vacuously or the test fails.
+
+### 23. `skill` stdout can't be parity-compared Python vs Rust
+Rust emits sed-adapted `SKILL.md`; Python emits upstream text. Cross-test can only assert exit 0 + non-empty output, not byte-identical stdout.
+
+---
+
+## JSON / config shape (not Rust-specific, easy to assume wrong)
+
+### 24. tsconfig `"include"` can be a string or an array
+Handled only the array branch first; single-string form exists in the wild.

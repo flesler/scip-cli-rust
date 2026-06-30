@@ -10,4 +10,6 @@ pub fn looks_like_file_target(target: &str) -> bool {
         || lower.ends_with(".mjs")
         || lower.ends_with(".cjs")
         || lower.ends_with(".py")
+        || lower.ends_with(".go")
+        || lower.ends_with(".rs")
 }

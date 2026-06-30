@@ -45,7 +45,7 @@ pub fn log_index_complete(db_path: &Path, lang: &str, projects: Option<usize>, s
     let mut suffix = String::new();
     if let Some(p) = projects {
         if p > 1 {
-            suffix.push_str(&format!(", {} tsconfigs", p));
+            suffix.push_str(&format!(", {} projects", p));
             if skipped > 0 {
                 suffix.push_str(&format!(", {} skipped", skipped));
             }
@@ -347,7 +347,28 @@ fn warn_old_scip(binary: &Path) {
     }
 }
 
-fn convert_scip_to_db(scip_path: &Path, db_path: &Path) -> anyhow::Result<()> {
+fn project_path_prefix(project: &Path) -> Option<String> {
+    if project == Path::new(".") {
+        None
+    } else {
+        Some(project.to_string_lossy().replace('\\', "/"))
+    }
+}
+
+fn prefix_document_paths(db_path: &Path, prefix: &str) -> anyhow::Result<()> {
+    let conn = Connection::open(db_path)?;
+    conn.execute(
+        "UPDATE documents SET relative_path = ?1 || '/' || relative_path",
+        [prefix],
+    )?;
+    Ok(())
+}
+
+fn convert_scip_to_db(
+    scip_path: &Path,
+    db_path: &Path,
+    document_path_prefix: Option<&Path>,
+) -> anyhow::Result<()> {
     if let Some(parent) = db_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -376,6 +397,9 @@ fn convert_scip_to_db(scip_path: &Path, db_path: &Path) -> anyhow::Result<()> {
     }
 
     postprocess_index(db_path)?;
+    if let Some(prefix) = document_path_prefix.and_then(project_path_prefix) {
+        prefix_document_paths(db_path, &prefix)?;
+    }
     Ok(())
 }
 
@@ -513,6 +537,247 @@ fn index_workers() -> anyhow::Result<usize> {
     Ok(default_index_workers())
 }
 
+fn batch_projects(projects: &[PathBuf], batch_size: Option<usize>) -> Vec<Vec<PathBuf>> {
+    if projects.is_empty() {
+        return vec![];
+    }
+    if batch_size.is_none() {
+        return vec![projects.to_vec()];
+    }
+    let size = batch_size.unwrap();
+    projects.chunks(size).map(|chunk| chunk.to_vec()).collect()
+}
+
+fn project_label(project: &Path) -> String {
+    if project == Path::new(".") {
+        ".".to_string()
+    } else {
+        project.to_string_lossy().to_string()
+    }
+}
+
+fn project_batch_label(projects: &[PathBuf]) -> String {
+    if projects.len() == 1 {
+        project_label(&projects[0])
+    } else {
+        format!(
+            "{} +{} more",
+            project_label(&projects[0]),
+            projects.len() - 1
+        )
+    }
+}
+
+fn project_cwd(root: &Path, project: &Path) -> PathBuf {
+    if project == Path::new(".") {
+        root.to_path_buf()
+    } else {
+        root.join(project)
+    }
+}
+
+fn finalize_part_dbs(part_dbs: &[PathBuf], output_db: &Path) -> anyhow::Result<()> {
+    if part_dbs.is_empty() {
+        anyhow::bail!("Failed to index project");
+    }
+    if part_dbs.len() == 1 {
+        if part_dbs[0] != output_db {
+            fs::rename(&part_dbs[0], output_db)?;
+        }
+    } else {
+        merge::merge_sqlite_indexes(part_dbs, output_db)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum DiscoveredIndexer {
+    Python,
+    Golang,
+    Rust,
+}
+
+fn index_one_discovered_project(
+    kind: DiscoveredIndexer,
+    root: &Path,
+    project: &Path,
+    work_dir: &Path,
+    env: &std::collections::HashMap<String, String>,
+    output_db: Option<&Path>,
+) -> anyhow::Result<(String, Option<PathBuf>, Option<String>)> {
+    fs::create_dir_all(work_dir)?;
+    let label = project_label(project);
+    let cwd = project_cwd(root, project);
+    let part_scip = work_dir.join("index.scip");
+    let part_scip_str = part_scip.to_string_lossy();
+    let db_path = output_db
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| work_dir.join("index.db"));
+
+    let result = match kind {
+        DiscoveredIndexer::Python => run_indexer_with_fallback(
+            "scip-python",
+            &["index", ".", "--output", part_scip_str.as_ref()],
+            &cwd,
+            env,
+            Some("@sourcegraph/scip-python"),
+            None,
+            None,
+        )?,
+        DiscoveredIndexer::Golang => run_indexer_with_fallback(
+            "scip-go",
+            &["--output", part_scip_str.as_ref()],
+            &cwd,
+            env,
+            None,
+            Some("github.com/scip-code/scip-go/cmd/scip-go"),
+            None,
+        )?,
+        DiscoveredIndexer::Rust => {
+            let cwd_str = cwd.to_string_lossy();
+            run_indexer_with_fallback(
+                "rust-analyzer",
+                &["scip", cwd_str.as_ref(), "--output", part_scip_str.as_ref()],
+                &cwd,
+                env,
+                None,
+                None,
+                Some("rust-analyzer"),
+            )?
+        }
+    };
+
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr).trim().to_string();
+        let error = if stderr.is_empty() {
+            "indexing failed".to_string()
+        } else {
+            stderr
+        };
+        return Ok((label, None, Some(error)));
+    }
+
+    convert_scip_to_db(&part_scip, &db_path, Some(project))?;
+    Ok((label, Some(db_path), None))
+}
+
+fn index_discovered_projects(
+    root: &Path,
+    cache_dir: &Path,
+    projects: &[PathBuf],
+    env: &std::collections::HashMap<String, String>,
+    replace: bool,
+    progress_noun: &str,
+    kind: DiscoveredIndexer,
+) -> anyhow::Result<(PathBuf, usize, usize, usize)> {
+    let output_db = cache::index_db_path(cache_dir, replace);
+    let workers = index_workers()?;
+    let total = projects.len();
+    let use_parallel = total > 1 && workers > 1;
+    let show_progress = total > PROGRESS_LOG_MIN_PROJECTS;
+
+    let tmpdir = tempfile::tempdir()?;
+    let tmpdir_path = tmpdir.path();
+    let mut part_dbs: Vec<(usize, PathBuf)> = Vec::new();
+    let mut skipped = 0;
+
+    if show_progress && use_parallel {
+        eprintln!(
+            "Indexing {} {} ({} workers; merge is serial)...",
+            total, progress_noun, workers
+        );
+    }
+
+    if use_parallel {
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+
+        let part_dbs_arc = Arc::new(Mutex::new(Vec::new()));
+        let skipped_arc = Arc::new(Mutex::new(0usize));
+        let completed = Arc::new(Mutex::new(0usize));
+        let mut handles = Vec::new();
+
+        for (index, project) in projects.iter().enumerate() {
+            let root = root.to_path_buf();
+            let project = project.clone();
+            let work_dir = tmpdir_path.join(format!("part-{}", index + 1));
+            let env = env.clone();
+            let part_dbs_arc = Arc::clone(&part_dbs_arc);
+            let skipped_arc = Arc::clone(&skipped_arc);
+            let completed = Arc::clone(&completed);
+
+            let handle = thread::spawn(move || {
+                let result =
+                    index_one_discovered_project(kind, &root, &project, &work_dir, &env, None);
+                let mut completed = completed.lock().unwrap();
+                *completed += 1;
+                match result {
+                    Ok((label, Some(db_path), _)) => {
+                        part_dbs_arc.lock().unwrap().push((index + 1, db_path));
+                        if show_progress {
+                            eprintln!("Indexed {}/{}: {}", *completed, total, label);
+                        }
+                    }
+                    Ok((label, None, Some(error))) => {
+                        *skipped_arc.lock().unwrap() += 1;
+                        eprintln!("Warning: skipped {}: {}", label, error);
+                    }
+                    _ => {
+                        *skipped_arc.lock().unwrap() += 1;
+                    }
+                }
+            });
+            handles.push(handle);
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        part_dbs = part_dbs_arc.lock().unwrap().clone();
+        skipped = *skipped_arc.lock().unwrap();
+    } else {
+        for (index, project) in projects.iter().enumerate() {
+            let label = project_label(project);
+            if show_progress {
+                eprintln!("Indexing {}/{}: {}", index + 1, total, label);
+            }
+            let work_dir = if total == 1 {
+                cache_dir.to_path_buf()
+            } else {
+                tmpdir_path.join(format!("part-{}", index + 1))
+            };
+            let direct_output = if total == 1 {
+                Some(output_db.as_path())
+            } else {
+                None
+            };
+            let (label, db_path, error) =
+                index_one_discovered_project(kind, root, project, &work_dir, env, direct_output)?;
+            if let Some(db_path) = db_path {
+                part_dbs.push((index + 1, db_path));
+            } else {
+                skipped += 1;
+                if let Some(error) = error {
+                    eprintln!("Warning: skipped {}: {}", label, error);
+                }
+            }
+        }
+    }
+
+    if part_dbs.is_empty() {
+        anyhow::bail!("Failed to index project");
+    }
+
+    part_dbs.sort_by_key(|(idx, _)| *idx);
+    let part_db_paths: Vec<PathBuf> = part_dbs.into_iter().map(|(_, path)| path).collect();
+    if part_db_paths.len() > 1 || part_db_paths[0] != output_db {
+        finalize_part_dbs(&part_db_paths, &output_db)?;
+    }
+
+    Ok((output_db, part_db_paths.len(), skipped, total))
+}
+
 fn ts_index_batch_size() -> Option<usize> {
     if let Ok(val) = std::env::var("SCIP_CLI_TS_INDEX_BATCH_SIZE") {
         if let Ok(size) = val.parse() {
@@ -561,7 +826,7 @@ fn index_one_ts_project(
     }
 
     let db_path = work_dir.join("index.db");
-    convert_scip_to_db(&part_scip, &db_path)?;
+    convert_scip_to_db(&part_scip, &db_path, None)?;
     Ok((label, Some(db_path), None))
 }
 
@@ -602,7 +867,7 @@ fn index_ts_batch(
     }
 
     let db_path = work_dir.join("index.db");
-    convert_scip_to_db(&part_scip, &db_path)?;
+    convert_scip_to_db(&part_scip, &db_path, None)?;
     Ok((label, Some(db_path), None))
 }
 
@@ -615,7 +880,6 @@ fn index_typescript(
 ) -> anyhow::Result<(PathBuf, usize, usize, usize)> {
     let output_db = cache::index_db_path(cache_dir, replace);
     let workers = index_workers()?;
-    let use_parallel = projects.len() > 1 && workers > 1;
 
     let tmpdir = tempfile::tempdir()?;
     let tmpdir_path = tmpdir.path();
@@ -624,12 +888,8 @@ fn index_typescript(
     let total = projects.len();
     let show_progress = total > PROGRESS_LOG_MIN_PROJECTS;
 
-    let batch_size = ts_index_batch_size();
-    let batches: Vec<Vec<PathBuf>> = if let Some(size) = batch_size {
-        projects.chunks(size).map(|c| c.to_vec()).collect()
-    } else {
-        projects.iter().map(|p| vec![p.clone()]).collect()
-    };
+    let batches = batch_projects(projects, ts_index_batch_size());
+    let use_parallel = batches.len() > 1 && workers > 1;
 
     if show_progress && use_parallel {
         eprintln!(
@@ -706,17 +966,7 @@ fn index_typescript(
         Ok((output_db, part_db_paths.len(), skipped, total))
     } else {
         for (index, batch) in batches.iter().enumerate() {
-            let label = batch
-                .iter()
-                .map(|p| {
-                    if p == Path::new(".") {
-                        ".".to_string()
-                    } else {
-                        p.to_string_lossy().to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            let label = project_batch_label(batch);
             if show_progress {
                 eprintln!("Indexing {}/{}: {}", index + 1, batches.len(), label);
             }
@@ -779,164 +1029,46 @@ fn index_project(
         return Ok((output_db, skipped, total));
     }
 
-    let tmpdir = tempfile::tempdir()?;
-    let index_scip = tmpdir.path().join("index.scip");
-    let index_scip_str = index_scip.to_string_lossy();
-
-    match lang {
-        Language::Python => {
-            let args = vec!["index", ".", "--output", index_scip_str.as_ref()];
-            let result = run_indexer_with_fallback(
-                "scip-python",
-                &args,
-                &root,
-                &env,
-                Some("@sourcegraph/scip-python"),
-                None,
-                None,
-            )?;
-
-            if !result.status.success() {
-                let stderr = String::from_utf8_lossy(&result.stderr);
-                eprintln!("{}", stderr);
-                anyhow::bail!("Failed to index project");
-            }
-        }
-        Language::Golang => {
-            let modules = discover::discover_golang_modules(&root);
-            if modules.is_empty() {
-                anyhow::bail!("No Go modules found in project");
-            }
-
-            let mut part_dbs = Vec::new();
-            for (idx, module) in modules.iter().enumerate() {
-                let module_path = root.join(module);
-                let part_scip = tmpdir.path().join(format!("part-{}.scip", idx));
-                let part_scip_str = part_scip.to_string_lossy();
-                let args = vec!["index", ".", "--output", part_scip_str.as_ref()];
-
-                let result = run_indexer_with_fallback(
-                    "scip-go",
-                    &args,
-                    &module_path,
-                    &env,
-                    None,
-                    Some("github.com/sourcegraph/scip-go"),
-                    None,
-                )?;
-
-                if !result.status.success() {
-                    let stderr = String::from_utf8_lossy(&result.stderr);
-                    eprintln!(
-                        "Warning: failed to index Go module {}: {}",
-                        module.display(),
-                        stderr
-                    );
-                    continue;
-                }
-
-                let part_db = tmpdir.path().join(format!("part-{}.db", idx));
-                convert_scip_to_db(&part_scip, &part_db)?;
-                part_dbs.push(part_db);
-            }
-
-            if part_dbs.is_empty() {
-                anyhow::bail!("Failed to index any Go modules");
-            }
-
-            let out = cache::index_db_path(cache_dir, replace);
-            if part_dbs.len() == 1 {
-                fs::rename(&part_dbs[0], &out)?;
-            } else {
-                merge::merge_sqlite_indexes(&part_dbs, &out)?;
-            }
-
-            if log {
-                log_index_complete(
-                    &out,
-                    "go",
-                    if part_dbs.len() > 1 {
-                        Some(part_dbs.len())
-                    } else {
-                        None
-                    },
-                    0,
-                );
-            }
-            return Ok((out, 0, part_dbs.len()));
-        }
-        Language::Rust => {
-            let crates = discover::discover_rust_crates(&root);
-            if crates.is_empty() {
-                anyhow::bail!("No Rust crates found in project");
-            }
-
-            let mut part_dbs = Vec::new();
-            for (idx, crate_path) in crates.iter().enumerate() {
-                let crate_full_path = root.join(crate_path);
-                let part_scip = tmpdir.path().join(format!("part-{}.scip", idx));
-                let part_scip_str = part_scip.to_string_lossy();
-                let args = vec!["index", ".", "--output", part_scip_str.as_ref()];
-
-                let result = run_indexer_with_fallback(
-                    "rust-analyzer",
-                    &args,
-                    &crate_full_path,
-                    &env,
-                    None,
-                    None,
-                    Some("rust-analyzer"),
-                )?;
-
-                if !result.status.success() {
-                    let stderr = String::from_utf8_lossy(&result.stderr);
-                    eprintln!(
-                        "Warning: failed to index Rust crate {}: {}",
-                        crate_path.display(),
-                        stderr
-                    );
-                    continue;
-                }
-
-                let part_db = tmpdir.path().join(format!("part-{}.db", idx));
-                convert_scip_to_db(&part_scip, &part_db)?;
-                part_dbs.push(part_db);
-            }
-
-            if part_dbs.is_empty() {
-                anyhow::bail!("Failed to index any Rust crates");
-            }
-
-            let out = cache::index_db_path(cache_dir, replace);
-            if part_dbs.len() == 1 {
-                fs::rename(&part_dbs[0], &out)?;
-            } else {
-                merge::merge_sqlite_indexes(&part_dbs, &out)?;
-            }
-
-            if log {
-                log_index_complete(
-                    &out,
-                    "rust",
-                    if part_dbs.len() > 1 {
-                        Some(part_dbs.len())
-                    } else {
-                        None
-                    },
-                    0,
-                );
-            }
-            return Ok((out, 0, part_dbs.len()));
-        }
+    let (kind, progress_noun, lang_label, projects) = match lang {
+        Language::Python => (
+            DiscoveredIndexer::Python,
+            "Python packages",
+            "python",
+            discover::discover_python_projects(&root),
+        ),
+        Language::Golang => (
+            DiscoveredIndexer::Golang,
+            "Go modules",
+            "golang",
+            discover::discover_golang_modules(&root),
+        ),
+        Language::Rust => (
+            DiscoveredIndexer::Rust,
+            "Rust crates",
+            "rust",
+            discover::discover_rust_crates(&root),
+        ),
         Language::TypeScript => unreachable!(),
-    }
+    };
 
-    let out = cache::index_db_path(cache_dir, replace);
-    convert_scip_to_db(&index_scip, &out)?;
+    let (output_db, _indexed, skipped, total) = index_discovered_projects(
+        &root,
+        cache_dir,
+        &projects,
+        &env,
+        replace,
+        progress_noun,
+        kind,
+    )?;
     if log {
-        log_index_complete(&out, lang.as_str(), None, 0);
+        log_index_complete(
+            &output_db,
+            lang_label,
+            if total > 1 { Some(total) } else { None },
+            skipped,
+        );
     }
-    Ok((out, 0, 1))
+    Ok((output_db, skipped, total))
 }
 
 pub fn get_db(project_root: Option<&Path>) -> anyhow::Result<Connection> {

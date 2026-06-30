@@ -119,7 +119,13 @@ pub fn format_def_body(
     let mut body = selected.join("\n").trim_end_matches('\n').to_string();
 
     if max_chars > 0 && body.len() > max_chars {
-        body = format!("{}...\n", &body[..max_chars].trim_end_matches('\n'));
+        let safe_end = body
+            .char_indices()
+            .take_while(|(i, _)| *i < max_chars)
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        body = format!("{}...\n", body[..safe_end].trim_end_matches('\n'));
         truncated = true;
     }
 
