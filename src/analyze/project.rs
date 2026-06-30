@@ -5,12 +5,15 @@ use crate::analyze::common::{
     SYM_DEF_JOIN,
 };
 use crate::analyze::graph::{fetch_file_edges, find_longer_cycles, FILE_EDGES_SQL};
-use crate::analyze::live::{file_has_scip_importers, has_same_file_reference_usage, LiveIndex};
+use crate::analyze::live::{
+    file_has_scip_importers, has_same_file_reference_usage, has_same_file_usage_mention, LiveIndex,
+};
 use crate::analyze::sections::{preface_for, Check, Priority, RowBudget};
 use crate::paths::{path_filter_sql, path_filter_sql_any, path_in_scope};
 use crate::sql;
 use crate::symbols::is_module_symbol;
 
+#[allow(dead_code)]
 fn scope_suffix(scope: Option<&str>) -> String {
     scope.map(|s| format!(" [{}]", s)).unwrap_or_default()
 }
@@ -246,6 +249,9 @@ fn format_dead_export_rows(
             continue;
         }
         if has_same_file_reference_usage(conn, symbol_id, def_doc_id) {
+            continue;
+        }
+        if has_same_file_usage_mention(conn, symbol_id, def_doc_id) {
             continue;
         }
         if live.dead_export_noise(&symbol, def_doc_id) {
@@ -623,6 +629,7 @@ pub fn top_coupling(
         .collect()
 }
 
+#[allow(dead_code)]
 pub fn run_all(
     conn: &rusqlite::Connection,
     limit: usize,

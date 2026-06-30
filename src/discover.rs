@@ -14,6 +14,8 @@ const SKIP_DIR_NAMES: &[&str] = &[
     ".turbo",
     ".nx",
     "tmp",
+    ".venv",
+    "venv",
 ];
 
 fn read_json(path: &Path) -> Option<serde_json::Value> {
@@ -170,4 +172,80 @@ pub fn should_index_root_alongside_projects(root: &Path, projects: &[PathBuf]) -
         return false;
     }
     tsconfig_covers_subdirectories(&root_tsconfig)
+}
+
+fn walk_marker_files(root: &Path, marker_names: &[&str]) -> Vec<PathBuf> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut found = Vec::new();
+
+    for entry in WalkDir::new(&root).into_iter().filter_entry(|e| {
+        if e.path() == root {
+            return true;
+        }
+        let name = e.file_name().to_string_lossy();
+        !SKIP_DIR_NAMES.contains(&name.as_ref()) && !name.starts_with('.')
+    }) {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if !marker_names.iter().any(|m| *m == name.as_ref()) {
+            continue;
+        }
+        let project_dir = entry.path().parent().unwrap();
+        let project_dir = project_dir
+            .canonicalize()
+            .unwrap_or_else(|_| project_dir.to_path_buf());
+        if project_dir.strip_prefix(&root).is_err() {
+            continue;
+        }
+        let relative = project_dir
+            .strip_prefix(&root)
+            .map(|r| {
+                if r.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    r.to_path_buf()
+                }
+            })
+            .unwrap_or_else(|_| project_dir.clone());
+        found.push(relative);
+    }
+
+    found
+}
+
+pub fn discover_golang_modules(root: &Path) -> Vec<PathBuf> {
+    let mut modules = walk_marker_files(root, &["go.mod"]);
+    if modules.is_empty() {
+        return vec![PathBuf::from(".")];
+    }
+    modules.sort();
+    modules.dedup();
+    modules
+}
+
+#[allow(dead_code)]
+pub fn discover_python_projects(root: &Path) -> Vec<PathBuf> {
+    let mut projects = walk_marker_files(root, &["pyproject.toml", "setup.py"]);
+    if projects.is_empty() {
+        return vec![PathBuf::from(".")];
+    }
+    projects.sort();
+    projects.dedup();
+    projects
+}
+
+pub fn discover_rust_crates(root: &Path) -> Vec<PathBuf> {
+    let mut crates = walk_marker_files(root, &["Cargo.toml"]);
+    if crates.is_empty() {
+        return vec![PathBuf::from(".")];
+    }
+    crates.sort();
+    crates.dedup();
+    crates
 }

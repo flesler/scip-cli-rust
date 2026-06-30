@@ -6,47 +6,42 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Once;
+use std::sync::OnceLock;
 
-static INIT: Once = Once::new();
-static mut RUST_BIN: Option<PathBuf> = None;
-static mut FIXTURE: Option<PathBuf> = None;
+static RUST_BIN: OnceLock<PathBuf> = OnceLock::new();
+static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
 
 fn init() {
-    unsafe {
-        INIT.call_once(|| {
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
-            let bin = root.join("target/debug/scip-cli");
-            if !bin.exists() {
-                let s = Command::new("cargo")
-                    .arg("build")
-                    .status()
-                    .expect("cargo build failed");
-                assert!(s.success(), "cargo build returned non-zero");
-            }
-            RUST_BIN = Some(bin);
-
-            let fix = root.join("tests/fixtures/typescript-project");
-            if !fix.exists() {
-                panic!(
-                    "Fixtures not found at {:?}. Run: scripts/sync-upstream.sh --apply",
-                    fix
-                );
-            }
-            FIXTURE = Some(fix);
-        });
+    let bin = root.join("target/debug/scip-cli");
+    if !bin.exists() {
+        let s = Command::new("cargo")
+            .arg("build")
+            .status()
+            .expect("cargo build failed");
+        assert!(s.success(), "cargo build returned non-zero");
     }
+    let _ = RUST_BIN.set(bin);
+
+    let fix = root.join("tests/fixtures/typescript-project");
+    if !fix.exists() {
+        panic!(
+            "Fixtures not found at {:?}. Run: scripts/sync-upstream.sh --apply",
+            fix
+        );
+    }
+    let _ = FIXTURE.set(fix);
 }
 
 fn rust_bin() -> &'static PathBuf {
     init();
-    unsafe { RUST_BIN.as_ref().unwrap() }
+    RUST_BIN.get().unwrap()
 }
 
 fn fixture() -> &'static PathBuf {
     init();
-    unsafe { FIXTURE.as_ref().unwrap() }
+    FIXTURE.get().unwrap()
 }
 
 struct CmdResult {

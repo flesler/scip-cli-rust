@@ -9,7 +9,9 @@ use std::sync::Mutex;
 use crate::queries;
 use crate::symbols;
 
-static RESOLVED_PATHS: LazyLock<Mutex<HashMap<(String, String), Option<PathBuf>>>> =
+type ResolvedPathCache = HashMap<(String, String), Option<PathBuf>>;
+
+static RESOLVED_PATHS: LazyLock<Mutex<ResolvedPathCache>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn resolve_source_path(project_root: &Path, relative_path: &str) -> Option<std::path::PathBuf> {

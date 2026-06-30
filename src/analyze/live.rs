@@ -216,6 +216,30 @@ pub fn has_same_file_reference_usage(
     .is_some()
 }
 
+/// Non-definition mention in the defining file (in-file callers).
+pub fn has_same_file_usage_mention(
+    conn: &rusqlite::Connection,
+    symbol_id: i64,
+    def_doc_id: i64,
+) -> bool {
+    sql::query_one(
+        conn,
+        r#"
+        SELECT 1 FROM mentions m
+        JOIN chunks c ON m.chunk_id = c.id
+        WHERE m.symbol_id = ? AND c.document_id = ? AND m.role != 1
+        LIMIT 1
+        "#,
+        &[
+            &symbol_id as &dyn rusqlite::types::ToSql,
+            &def_doc_id as &dyn rusqlite::types::ToSql,
+        ],
+    )
+    .ok()
+    .flatten()
+    .is_some()
+}
+
 pub fn file_has_scip_importers(
     conn: &rusqlite::Connection,
     relative_path: &str,

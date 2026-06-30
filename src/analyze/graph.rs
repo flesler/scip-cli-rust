@@ -30,6 +30,7 @@ pub fn fetch_file_edges(conn: &rusqlite::Connection) -> Vec<(String, String)> {
     rows.filter_map(|r| r.ok()).collect()
 }
 
+/// Iterative Tarjan's SCC — avoids stack overflow on large graphs.
 fn tarjan_sccs(graph: &HashMap<String, Vec<String>>, nodes: &HashSet<String>) -> Vec<Vec<String>> {
     let mut index = 0;
     let mut stack = Vec::new();
@@ -38,62 +39,55 @@ fn tarjan_sccs(graph: &HashMap<String, Vec<String>>, nodes: &HashSet<String>) ->
     let mut lowlink = HashMap::new();
     let mut sccs = Vec::new();
 
-    fn strongconnect(
-        vertex: &str,
-        graph: &HashMap<String, Vec<String>>,
-        index: &mut usize,
-        stack: &mut Vec<String>,
-        on_stack: &mut HashSet<String>,
-        indices: &mut HashMap<String, usize>,
-        lowlink: &mut HashMap<String, usize>,
-        sccs: &mut Vec<Vec<String>>,
-    ) {
-        indices.insert(vertex.to_string(), *index);
-        lowlink.insert(vertex.to_string(), *index);
-        *index += 1;
-        stack.push(vertex.to_string());
-        on_stack.insert(vertex.to_string());
-
-        for neighbor in graph.get(vertex).unwrap_or(&vec![]) {
-            if !indices.contains_key(neighbor) {
-                strongconnect(
-                    neighbor, graph, index, stack, on_stack, indices, lowlink, sccs,
-                );
-                let neighbor_lowlink = *lowlink.get(neighbor).unwrap();
-                let vertex_lowlink = lowlink.get_mut(vertex).unwrap();
-                *vertex_lowlink = (*vertex_lowlink).min(neighbor_lowlink);
-            } else if on_stack.contains(neighbor) {
-                let neighbor_index = *indices.get(neighbor).unwrap();
-                let vertex_lowlink = lowlink.get_mut(vertex).unwrap();
-                *vertex_lowlink = (*vertex_lowlink).min(neighbor_index);
-            }
+    for root in nodes {
+        if indices.contains_key(root) {
+            continue;
         }
-
-        if lowlink.get(vertex) == indices.get(vertex) {
-            let mut component = Vec::new();
-            while let Some(w) = stack.pop() {
-                on_stack.remove(&w);
-                component.push(w.clone());
-                if w == vertex {
+        let mut call_stack: Vec<(String, usize)> = vec![(root.clone(), 0)];
+        while let Some((vertex, ni)) = call_stack.pop() {
+            let neighbors = graph.get(&vertex).cloned().unwrap_or_default();
+            if ni == 0 {
+                indices.insert(vertex.clone(), index);
+                lowlink.insert(vertex.clone(), index);
+                index += 1;
+                stack.push(vertex.clone());
+                on_stack.insert(vertex.clone());
+            } else {
+                let neighbor = &neighbors[ni - 1];
+                let neighbor_lowlink = *lowlink.get(neighbor).unwrap();
+                let vertex_lowlink = lowlink.get_mut(&vertex).unwrap();
+                *vertex_lowlink = (*vertex_lowlink).min(neighbor_lowlink);
+            }
+            let mut found_unvisited = false;
+            let mut current_ni = ni;
+            while current_ni < neighbors.len() {
+                let neighbor = &neighbors[current_ni];
+                current_ni += 1;
+                if !indices.contains_key(neighbor) {
+                    call_stack.push((vertex.clone(), current_ni));
+                    call_stack.push((neighbor.clone(), 0));
+                    found_unvisited = true;
                     break;
                 }
+                if on_stack.contains(neighbor) {
+                    let neighbor_index = *indices.get(neighbor).unwrap();
+                    let vertex_lowlink = lowlink.get_mut(&vertex).unwrap();
+                    *vertex_lowlink = (*vertex_lowlink).min(neighbor_index);
+                }
             }
-            sccs.push(component);
-        }
-    }
-
-    for node in nodes {
-        if !indices.contains_key(node) {
-            strongconnect(
-                node,
-                graph,
-                &mut index,
-                &mut stack,
-                &mut on_stack,
-                &mut indices,
-                &mut lowlink,
-                &mut sccs,
-            );
+            if !found_unvisited && current_ni >= neighbors.len()
+                && lowlink.get(&vertex) == indices.get(&vertex)
+            {
+                let mut component = Vec::new();
+                while let Some(w) = stack.pop() {
+                    on_stack.remove(&w);
+                    component.push(w.clone());
+                    if w == vertex {
+                        break;
+                    }
+                }
+                sccs.push(component);
+            }
         }
     }
     sccs

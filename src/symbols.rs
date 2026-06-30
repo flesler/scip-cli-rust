@@ -42,6 +42,7 @@ impl SymbolKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn filterable_values() -> Vec<&'static str> {
         vec!["function", "method", "class", "property"]
     }
@@ -57,6 +58,7 @@ pub fn kind_sql_clause(kind: &str) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn is_variable_symbol(s: &str) -> bool {
     if s.ends_with('/') || s.contains(").(") || s.contains("#typeLiteral") {
         return false;
@@ -78,6 +80,7 @@ pub fn is_module_symbol(s: &str) -> bool {
     s.ends_with('/')
 }
 
+#[allow(dead_code)]
 pub fn is_type_or_interface_symbol(s: &str) -> bool {
     if s.ends_with('/') || s.ends_with("().") {
         return false;
@@ -89,6 +92,7 @@ pub fn is_type_or_interface_symbol(s: &str) -> bool {
     tail.contains('#')
 }
 
+#[allow(dead_code)]
 pub fn cycle_edge_type_sql(column: &str) -> String {
     let c = column;
     format!(

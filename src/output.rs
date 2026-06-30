@@ -30,6 +30,7 @@ pub fn maybe_print_symbol_header(label: &str, show_header: bool) {
     }
 }
 
+#[allow(dead_code)]
 pub fn warn_ambiguous(name: &str, matches: &[(i64, String, Option<String>)], context: &str) {
     if matches.len() <= 1 {
         return;
@@ -84,6 +85,7 @@ pub fn limit_and_warn<T>(items: Vec<T>, limit: usize, label: &str) -> Vec<T> {
     items.into_iter().take(limit).collect()
 }
 
+#[allow(dead_code)]
 pub fn resolve_max_def_lines(cli_value: Option<usize>) -> anyhow::Result<usize> {
     if let Some(v) = cli_value {
         return Ok(v);

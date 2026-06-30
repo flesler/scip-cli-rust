@@ -37,7 +37,7 @@ pub fn analyze_project(
 pub fn analyze_project_with_budget(
     db: &Connection,
     path_scope: Option<&str>,
-    limit: usize,
+    _limit: usize,
     include_tests: bool,
     priorities: Option<&[Priority]>,
     budget: &mut RowBudget,
@@ -133,24 +133,23 @@ pub fn analyze_project_with_budget(
     if priorities
         .map(|p| p.contains(&Priority::Medium))
         .unwrap_or(true)
+        && !budget.exhausted()
     {
-        if !budget.exhausted() {
-            let lines = project::same_file_only(db, budget.remaining, include_tests, path_scope);
-            if lines.len() == 1 && lines[0] == "(none)" {
-                sections.push(common::section(
-                    &format!("[medium] Same-file only (in-file use, not exported){}", scope_suffix),
-                    lines,
-                    Some("Referenced only in the defining file — often handlers or private helpers, not dead exports."),
-                ));
-            } else {
-                let truncated = lines[..lines.len().min(budget.remaining)].to_vec();
-                budget.consume(truncated.len());
-                sections.push(common::section(
-                    &format!("[medium] Same-file only (in-file use, not exported){}", scope_suffix),
-                    truncated,
-                    Some("Referenced only in the defining file — often handlers or private helpers, not dead exports."),
-                ));
-            }
+        let lines = project::same_file_only(db, budget.remaining, include_tests, path_scope);
+        if lines.len() == 1 && lines[0] == "(none)" {
+            sections.push(common::section(
+                &format!("[medium] Same-file only (in-file use, not exported){}", scope_suffix),
+                lines,
+                Some("Referenced only in the defining file — often handlers or private helpers, not dead exports."),
+            ));
+        } else {
+            let truncated = lines[..lines.len().min(budget.remaining)].to_vec();
+            budget.consume(truncated.len());
+            sections.push(common::section(
+                &format!("[medium] Same-file only (in-file use, not exported){}", scope_suffix),
+                truncated,
+                Some("Referenced only in the defining file — often handlers or private helpers, not dead exports."),
+            ));
         }
     }
 

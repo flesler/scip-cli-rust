@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::sql;
 
+#[allow(dead_code)]
 pub fn normalize_path_scope(
     path_arg: Option<&str>,
     project_root: &Path,

@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use crate::symbols::{extract_leaf_name, is_module_symbol};
 
+#[allow(dead_code)]
 pub const DEFAULT_LIMIT: usize = 20;
 
 pub const SYM_DEF_JOIN: &str = r#"

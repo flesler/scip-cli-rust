@@ -60,6 +60,7 @@ pub fn query_one(
 }
 
 /// Execute a statement (INSERT, UPDATE, DELETE, etc).
+#[allow(dead_code)]
 pub fn execute(
     conn: &Connection,
     sql: &str,
@@ -77,6 +78,7 @@ pub fn escape_like(s: &str) -> String {
 }
 
 /// Create the standard SCIP-like schema for testing.
+#[allow(dead_code)]
 pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS documents (
@@ -116,6 +118,17 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
 pub fn configure_read_connection(conn: &Connection) {
     conn.execute_batch(
         "PRAGMA query_only = ON;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -64000;
+         PRAGMA mmap_size = 268435456;",
+    )
+    .ok();
+}
+
+pub fn configure_bulk_write_connection(conn: &Connection) {
+    conn.execute_batch(
+        "PRAGMA journal_mode = OFF;
+         PRAGMA synchronous = OFF;
          PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -64000;
          PRAGMA mmap_size = 268435456;",

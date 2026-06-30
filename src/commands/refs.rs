@@ -8,6 +8,8 @@ use crate::session;
 use crate::source;
 use crate::symbols;
 
+type DocChunkMap = HashMap<i64, (String, Vec<(i64, Option<i64>, Option<i64>)>)>;
+
 fn leaf_appears_on_line(leaf: &str, line: &str) -> bool {
     if leaf.is_empty() {
         return false;
@@ -28,7 +30,7 @@ fn leaf_appears_on_line(leaf: &str, line: &str) -> bool {
 }
 
 fn refs_from_chunk_groups(
-    by_doc: &HashMap<i64, (String, Vec<(i64, Option<i64>, Option<i64>)>)>,
+    by_doc: &DocChunkMap,
     project_root: &std::path::Path,
     leaf: &str,
 ) -> Vec<(String, i64)> {
@@ -156,8 +158,7 @@ pub fn get_exact_refs(
         }
 
         sql_offset += rows.len();
-        let mut by_doc: HashMap<i64, (String, Vec<(i64, Option<i64>, Option<i64>)>)> =
-            HashMap::new();
+        let mut by_doc: DocChunkMap = HashMap::new();
         for row in &rows {
             if row.len() >= 5 {
                 let chunk_id = crate::sql::value_to_i64(&row[0]).unwrap_or(0);

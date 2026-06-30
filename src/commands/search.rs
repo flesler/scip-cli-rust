@@ -85,7 +85,7 @@ pub fn main(
     }
 
     // Build combined SQL query for like_patterns (matches Python's OR-based approach)
-    let (path_clause, path_params) = paths::path_filter_sql(&db, path_scope, "d")?;
+    let (_path_clause, path_params) = paths::path_filter_sql(&db, path_scope, "d")?;
     let kind_clause = if let Some(ref k) = kind {
         symbols::kind_sql_clause(k).to_string()
     } else {

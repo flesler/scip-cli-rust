@@ -13,7 +13,7 @@ fn test_slug_is_human_readable() {
     let slug = cache.file_name().unwrap().to_str().unwrap();
     assert!(slug.contains('-'));
     let project_slug = project_cache_slug(tmp_dir.path());
-    let slug_hash = project_slug.split('-').last().unwrap();
+    let slug_hash = project_slug.split('-').next_back().unwrap();
     assert!(slug.ends_with(slug_hash));
 }
 

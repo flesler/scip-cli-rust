@@ -35,6 +35,7 @@ impl std::str::FromStr for Priority {
 
 const ORDER: &[Priority] = &[Priority::High, Priority::Medium, Priority::Low];
 
+#[allow(dead_code)]
 pub fn parse_priorities(value: Option<&str>) -> Option<HashSet<Priority>> {
     let value = value?;
     let mut out = HashSet::new();
@@ -60,11 +61,13 @@ pub fn parse_priorities(value: Option<&str>) -> Option<HashSet<Priority>> {
     Some(out)
 }
 
+type CheckFn<'a> = Box<dyn Fn(&rusqlite::Connection, usize) -> Vec<String> + 'a>;
+
 pub struct Check<'a> {
     pub key: String,
     pub priority: Priority,
     pub title: String,
-    pub run: Box<dyn Fn(&rusqlite::Connection, usize) -> Vec<String> + 'a>,
+    pub run: CheckFn<'a>,
     pub false_positive_preface: Option<String>,
 }
 

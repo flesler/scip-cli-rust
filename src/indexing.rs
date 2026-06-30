@@ -18,8 +18,7 @@ use crate::symbols;
 const _INDEX_TIMEOUT: u64 = 300;
 const DEFAULT_MAX_HEAP_MB: u32 = 8192;
 const PROGRESS_LOG_MIN_PROJECTS: usize = 10;
-const SCIP_TYPESCRIPT_VERSION: &str = "0.4.0";
-const SCIP_PYTHON_VERSION: &str = "0.6.6";
+const MAX_TS_INDEX_BATCH_SIZE: usize = 2_147_483_647;
 
 static SCIP_VERSION_WARNED: AtomicBool = AtomicBool::new(false);
 
@@ -160,35 +159,12 @@ pub fn typescript_projects(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(result)
 }
 
-fn run_with_fallback(
+fn run_indexer_command(
     binary: &str,
-    npx_package: &str,
-    cwd: &Path,
     args: &[&str],
+    cwd: &Path,
     env: &std::collections::HashMap<String, String>,
-    npx_version: Option<&str>,
-) -> anyhow::Result<std::process::Output> {
-    let npx_spec = if let Some(v) = npx_version {
-        format!("{}@~{}", npx_package, v)
-    } else {
-        npx_package.to_string()
-    };
-
-    let run_npx = || -> anyhow::Result<std::process::Output> {
-        debug::debug_log("Tool not found, trying npx (will download automatically)...");
-        let mut cmd = Command::new("npx");
-        cmd.arg("-y").arg(&npx_spec);
-        for arg in args {
-            cmd.arg(arg);
-        }
-        cmd.current_dir(cwd);
-        for (k, v) in env {
-            cmd.env(k, v);
-        }
-        let output = run_subprocess(&mut cmd)?;
-        Ok(output)
-    };
-
+) -> (bool, Option<std::process::Output>) {
     match Command::new(binary)
         .args(args)
         .current_dir(cwd)
@@ -197,18 +173,146 @@ fn run_with_fallback(
     {
         Ok(output) => {
             if output.status.success() {
-                Ok(output)
+                (true, Some(output))
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 if stderr.to_lowercase().contains("not found") {
-                    run_npx()
+                    (false, Some(output))
                 } else {
-                    Ok(output)
+                    (true, Some(output))
                 }
             }
         }
-        Err(_) => run_npx(),
+        Err(_) => (false, None),
     }
+}
+
+fn install_via_npx(
+    package: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<std::process::Output> {
+    debug::debug_log("Tool not found, trying npx (will download automatically)...");
+    let mut cmd = Command::new("npx");
+    cmd.arg("-y").arg(package);
+    for arg in args {
+        cmd.arg(arg);
+    }
+    cmd.current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    run_subprocess(&mut cmd)
+}
+
+fn install_via_go_install(
+    go_package: &str,
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<std::process::Output> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let go_bin_dir = PathBuf::from(&home).join("go").join("bin");
+    let go_binary = go_bin_dir.join(binary);
+
+    if go_binary.exists() {
+        debug::debug_log(&format!("Found {} at {}", binary, go_binary.display()));
+        let mut cmd = Command::new(&go_binary);
+        cmd.args(args).current_dir(cwd);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        return run_subprocess(&mut cmd);
+    }
+
+    let install_spec = format!("{}@latest", go_package);
+    debug::debug_log(&format!(
+        "Tool not found, installing via go install {}...",
+        install_spec
+    ));
+    let mut install_cmd = Command::new("go");
+    install_cmd.arg("install").arg(&install_spec);
+    install_cmd.current_dir(cwd);
+    for (k, v) in env {
+        install_cmd.env(k, v);
+    }
+    let install_result = run_subprocess(&mut install_cmd)?;
+    if !install_result.status.success() {
+        let stderr = String::from_utf8_lossy(&install_result.stderr);
+        anyhow::bail!("Failed to install {} via go install: {}", binary, stderr);
+    }
+    debug::debug_log(&format!("{} installed, retrying...", binary));
+
+    let mut cmd = Command::new(&go_binary);
+    cmd.args(args).current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    run_subprocess(&mut cmd)
+}
+
+fn install_via_rustup(
+    component: &str,
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<std::process::Output> {
+    debug::debug_log(&format!(
+        "Tool not found, installing rustup component {}...",
+        component
+    ));
+    let mut install_cmd = Command::new("rustup");
+    install_cmd.arg("component").arg("add").arg(component);
+    install_cmd.current_dir(cwd);
+    for (k, v) in env {
+        install_cmd.env(k, v);
+    }
+    let install_result = run_subprocess(&mut install_cmd)?;
+    if !install_result.status.success() {
+        let stderr = String::from_utf8_lossy(&install_result.stderr);
+        anyhow::bail!("Failed to install {} via rustup: {}", component, stderr);
+    }
+    debug::debug_log(&format!("{} installed via rustup, retrying...", binary));
+
+    let mut cmd = Command::new(binary);
+    cmd.args(args).current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    run_subprocess(&mut cmd)
+}
+
+fn run_indexer_with_fallback(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &std::collections::HashMap<String, String>,
+    npx_package: Option<&str>,
+    go_package: Option<&str>,
+    rustup_component: Option<&str>,
+) -> anyhow::Result<std::process::Output> {
+    let (success, result) = run_indexer_command(binary, args, cwd, env);
+    if success {
+        return Ok(result.unwrap());
+    }
+
+    if let Some(go_pkg) = go_package {
+        return install_via_go_install(go_pkg, binary, args, cwd, env);
+    }
+    if let Some(component) = rustup_component {
+        return install_via_rustup(component, binary, args, cwd, env);
+    }
+    if let Some(npx_pkg) = npx_package {
+        return install_via_npx(npx_pkg, args, cwd, env);
+    }
+
+    if result.is_none() {
+        anyhow::bail!("Binary '{}' not found and no fallback available", binary);
+    }
+    Ok(result.unwrap())
 }
 
 fn scip_version(binary: &Path) -> Option<(u32, u32, u32)> {
@@ -409,6 +513,17 @@ fn index_workers() -> anyhow::Result<usize> {
     Ok(default_index_workers())
 }
 
+fn ts_index_batch_size() -> Option<usize> {
+    if let Ok(val) = std::env::var("SCIP_CLI_TS_INDEX_BATCH_SIZE") {
+        if let Ok(size) = val.parse() {
+            if size > 0 && size <= MAX_TS_INDEX_BATCH_SIZE {
+                return Some(size);
+            }
+        }
+    }
+    None
+}
+
 fn index_one_ts_project(
     root: &Path,
     project: &Path,
@@ -425,13 +540,55 @@ fn index_one_ts_project(
     let index_args = typescript_index_args(root, &part_scip, &[project.to_path_buf()]);
     let args_refs: Vec<&str> = index_args.iter().map(|s| s.as_str()).collect();
 
-    let result = run_with_fallback(
+    let result = run_indexer_with_fallback(
         "scip-typescript",
-        "@sourcegraph/scip-typescript",
-        root,
         &args_refs,
+        root,
         env,
-        Some(SCIP_TYPESCRIPT_VERSION),
+        Some("@sourcegraph/scip-typescript"),
+        None,
+        None,
+    )?;
+
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr).trim().to_string();
+        let error = if stderr.is_empty() {
+            "indexing failed".to_string()
+        } else {
+            stderr
+        };
+        return Ok((label, None, Some(error)));
+    }
+
+    let db_path = work_dir.join("index.db");
+    convert_scip_to_db(&part_scip, &db_path)?;
+    Ok((label, Some(db_path), None))
+}
+
+fn index_ts_batch(
+    root: &Path,
+    projects: &[PathBuf],
+    work_dir: &Path,
+    env: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<(String, Option<PathBuf>, Option<String>)> {
+    fs::create_dir_all(work_dir)?;
+    let label = projects
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let part_scip = work_dir.join("index.scip");
+    let index_args = typescript_index_args(root, &part_scip, projects);
+    let args_refs: Vec<&str> = index_args.iter().map(|s| s.as_str()).collect();
+
+    let result = run_indexer_with_fallback(
+        "scip-typescript",
+        &args_refs,
+        root,
+        env,
+        Some("@sourcegraph/scip-typescript"),
+        None,
+        None,
     )?;
 
     if !result.status.success() {
@@ -467,6 +624,13 @@ fn index_typescript(
     let total = projects.len();
     let show_progress = total > PROGRESS_LOG_MIN_PROJECTS;
 
+    let batch_size = ts_index_batch_size();
+    let batches: Vec<Vec<PathBuf>> = if let Some(size) = batch_size {
+        projects.chunks(size).map(|c| c.to_vec()).collect()
+    } else {
+        projects.iter().map(|p| vec![p.clone()]).collect()
+    };
+
     if show_progress && use_parallel {
         eprintln!(
             "Indexing {} TypeScript projects ({} workers; merge is serial)...",
@@ -483,9 +647,9 @@ fn index_typescript(
         let completed = Arc::new(Mutex::new(0));
 
         let mut handles = Vec::new();
-        for (index, project) in projects.iter().enumerate() {
+        for (index, batch) in batches.iter().enumerate() {
             let root = root.to_path_buf();
-            let project = project.clone();
+            let batch = batch.clone();
             let work_dir = tmpdir_path.join(format!("part-{}", index + 1));
             let env = env.clone();
             let part_dbs = Arc::clone(&part_dbs);
@@ -493,9 +657,13 @@ fn index_typescript(
             let completed = Arc::clone(&completed);
 
             let handle = thread::spawn(move || {
-                let result = index_one_ts_project(&root, &project, &work_dir, &env);
+                let result = if batch.len() == 1 {
+                    index_one_ts_project(&root, &batch[0], &work_dir, &env)
+                } else {
+                    index_ts_batch(&root, &batch, &work_dir, &env)
+                };
                 let mut completed = completed.lock().unwrap();
-                *completed += 1;
+                *completed += batch.len();
 
                 match result {
                     Ok((label, Some(db_path), _)) => {
@@ -505,11 +673,11 @@ fn index_typescript(
                         }
                     }
                     Ok((label, None, Some(error))) => {
-                        *skipped.lock().unwrap() += 1;
+                        *skipped.lock().unwrap() += batch.len();
                         eprintln!("Warning: skipped {}: {}", label, error);
                     }
                     _ => {
-                        *skipped.lock().unwrap() += 1;
+                        *skipped.lock().unwrap() += batch.len();
                     }
                 }
             });
@@ -537,21 +705,32 @@ fn index_typescript(
 
         Ok((output_db, part_db_paths.len(), skipped, total))
     } else {
-        for (index, project) in projects.iter().enumerate() {
-            let label = if project == Path::new(".") {
-                ".".to_string()
-            } else {
-                project.to_string_lossy().to_string()
-            };
+        for (index, batch) in batches.iter().enumerate() {
+            let label = batch
+                .iter()
+                .map(|p| {
+                    if p == Path::new(".") {
+                        ".".to_string()
+                    } else {
+                        p.to_string_lossy().to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
             if show_progress {
-                eprintln!("Indexing {}/{}: {}", index + 1, total, label);
+                eprintln!("Indexing {}/{}: {}", index + 1, batches.len(), label);
             }
             let work_dir = tmpdir_path.join(format!("part-{}", index + 1));
-            let (label, db_path, error) = index_one_ts_project(root, project, &work_dir, env)?;
+            let result = if batch.len() == 1 {
+                index_one_ts_project(root, &batch[0], &work_dir, env)?
+            } else {
+                index_ts_batch(root, batch, &work_dir, env)?
+            };
+            let (label, db_path, error) = result;
             if let Some(db_path) = db_path {
                 part_dbs.push((index + 1, db_path));
             } else {
-                skipped += 1;
+                skipped += batch.len();
                 if let Some(error) = error {
                     eprintln!("Warning: skipped {}: {}", label, error);
                 }
@@ -602,26 +781,154 @@ fn index_project(
 
     let tmpdir = tempfile::tempdir()?;
     let index_scip = tmpdir.path().join("index.scip");
+    let index_scip_str = index_scip.to_string_lossy();
 
-    if lang == Language::Python {
-        let index_scip_str = index_scip.to_string_lossy();
-        let args = vec!["index", ".", "--output", index_scip_str.as_ref()];
-        let result = run_with_fallback(
-            "scip-python",
-            "@sourcegraph/scip-python",
-            &root,
-            &args,
-            &env,
-            Some(SCIP_PYTHON_VERSION),
-        )?;
+    match lang {
+        Language::Python => {
+            let args = vec!["index", ".", "--output", index_scip_str.as_ref()];
+            let result = run_indexer_with_fallback(
+                "scip-python",
+                &args,
+                &root,
+                &env,
+                Some("@sourcegraph/scip-python"),
+                None,
+                None,
+            )?;
 
-        if !result.status.success() {
-            let stderr = String::from_utf8_lossy(&result.stderr);
-            eprintln!("{}", stderr);
-            anyhow::bail!("Failed to index project");
+            if !result.status.success() {
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                eprintln!("{}", stderr);
+                anyhow::bail!("Failed to index project");
+            }
         }
-    } else {
-        anyhow::bail!("Unsupported language '{:?}'", lang);
+        Language::Golang => {
+            let modules = discover::discover_golang_modules(&root);
+            if modules.is_empty() {
+                anyhow::bail!("No Go modules found in project");
+            }
+
+            let mut part_dbs = Vec::new();
+            for (idx, module) in modules.iter().enumerate() {
+                let module_path = root.join(module);
+                let part_scip = tmpdir.path().join(format!("part-{}.scip", idx));
+                let part_scip_str = part_scip.to_string_lossy();
+                let args = vec!["index", ".", "--output", part_scip_str.as_ref()];
+
+                let result = run_indexer_with_fallback(
+                    "scip-go",
+                    &args,
+                    &module_path,
+                    &env,
+                    None,
+                    Some("github.com/sourcegraph/scip-go"),
+                    None,
+                )?;
+
+                if !result.status.success() {
+                    let stderr = String::from_utf8_lossy(&result.stderr);
+                    eprintln!(
+                        "Warning: failed to index Go module {}: {}",
+                        module.display(),
+                        stderr
+                    );
+                    continue;
+                }
+
+                let part_db = tmpdir.path().join(format!("part-{}.db", idx));
+                convert_scip_to_db(&part_scip, &part_db)?;
+                part_dbs.push(part_db);
+            }
+
+            if part_dbs.is_empty() {
+                anyhow::bail!("Failed to index any Go modules");
+            }
+
+            let out = cache::index_db_path(cache_dir, replace);
+            if part_dbs.len() == 1 {
+                fs::rename(&part_dbs[0], &out)?;
+            } else {
+                merge::merge_sqlite_indexes(&part_dbs, &out)?;
+            }
+
+            if log {
+                log_index_complete(
+                    &out,
+                    "go",
+                    if part_dbs.len() > 1 {
+                        Some(part_dbs.len())
+                    } else {
+                        None
+                    },
+                    0,
+                );
+            }
+            return Ok((out, 0, part_dbs.len()));
+        }
+        Language::Rust => {
+            let crates = discover::discover_rust_crates(&root);
+            if crates.is_empty() {
+                anyhow::bail!("No Rust crates found in project");
+            }
+
+            let mut part_dbs = Vec::new();
+            for (idx, crate_path) in crates.iter().enumerate() {
+                let crate_full_path = root.join(crate_path);
+                let part_scip = tmpdir.path().join(format!("part-{}.scip", idx));
+                let part_scip_str = part_scip.to_string_lossy();
+                let args = vec!["index", ".", "--output", part_scip_str.as_ref()];
+
+                let result = run_indexer_with_fallback(
+                    "rust-analyzer",
+                    &args,
+                    &crate_full_path,
+                    &env,
+                    None,
+                    None,
+                    Some("rust-analyzer"),
+                )?;
+
+                if !result.status.success() {
+                    let stderr = String::from_utf8_lossy(&result.stderr);
+                    eprintln!(
+                        "Warning: failed to index Rust crate {}: {}",
+                        crate_path.display(),
+                        stderr
+                    );
+                    continue;
+                }
+
+                let part_db = tmpdir.path().join(format!("part-{}.db", idx));
+                convert_scip_to_db(&part_scip, &part_db)?;
+                part_dbs.push(part_db);
+            }
+
+            if part_dbs.is_empty() {
+                anyhow::bail!("Failed to index any Rust crates");
+            }
+
+            let out = cache::index_db_path(cache_dir, replace);
+            if part_dbs.len() == 1 {
+                fs::rename(&part_dbs[0], &out)?;
+            } else {
+                merge::merge_sqlite_indexes(&part_dbs, &out)?;
+            }
+
+            if log {
+                log_index_complete(
+                    &out,
+                    "rust",
+                    if part_dbs.len() > 1 {
+                        Some(part_dbs.len())
+                    } else {
+                        None
+                    },
+                    0,
+                );
+            }
+            return Ok((out, 0, part_dbs.len()));
+        }
+        Language::TypeScript => unreachable!(),
     }
 
     let out = cache::index_db_path(cache_dir, replace);

@@ -36,6 +36,7 @@ pub fn load_index_scope(project_root: &Path) -> Option<IndexScope> {
     Some(IndexScope { paths })
 }
 
+#[allow(dead_code)]
 pub fn save_index_scope(project_root: &Path, paths: Option<&[String]>) -> anyhow::Result<()> {
     let path = scope_path(project_root);
     match paths {

@@ -5,6 +5,9 @@ use crate::paths;
 use crate::sql;
 use crate::symbols;
 
+type FileSymbolRow = (i64, String, Option<String>, Option<i64>, Option<i64>);
+type DepSymbolRow = (i64, String, Option<String>, Option<String>, Option<i64>);
+
 pub fn resolve_symbol(
     conn: &Connection,
     name: &str,
@@ -327,7 +330,7 @@ pub fn get_file_symbols(
     conn: &Connection,
     relative_path: &str,
     limit: Option<usize>,
-) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<i64>, Option<i64>)>> {
+) -> anyhow::Result<Vec<FileSymbolRow>> {
     let limit_clause = if let Some(lim) = limit {
         format!("LIMIT {}", lim)
     } else {
@@ -412,7 +415,7 @@ pub fn get_importer_paths(
 pub fn get_members(
     conn: &Connection,
     symbol_id: i64,
-) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<i64>, Option<i64>)>> {
+) -> anyhow::Result<Vec<FileSymbolRow>> {
     let row = sql::query_one(
         conn,
         "SELECT symbol FROM global_symbols WHERE id = ?",
@@ -499,6 +502,7 @@ pub fn get_def_location(conn: &Connection, symbol_id: i64) -> Option<(String, i6
     Some((path, start, end))
 }
 
+#[allow(dead_code)]
 pub fn get_symbol_location_from_mentions(
     conn: &Connection,
     symbol_id: i64,
@@ -649,7 +653,7 @@ pub fn get_deps_for_symbol(
     conn: &Connection,
     symbol_id: i64,
     limit: Option<usize>,
-) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
+) -> anyhow::Result<Vec<DepSymbolRow>> {
     let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
 
     // First get the definition range for this symbol
@@ -715,7 +719,7 @@ pub fn get_deps_for_file(
     conn: &Connection,
     file_path: &str,
     limit: Option<usize>,
-) -> anyhow::Result<Vec<(i64, String, Option<String>, Option<String>, Option<i64>)>> {
+) -> anyhow::Result<Vec<DepSymbolRow>> {
     let limit_clause = limit.map(|l| format!("LIMIT {}", l)).unwrap_or_default();
 
     let sql_query = format!(

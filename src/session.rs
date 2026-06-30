@@ -19,6 +19,7 @@ pub fn setup() -> Result<(Connection, PathBuf)> {
     Ok((db, project_root))
 }
 
+#[allow(dead_code)]
 pub fn resolve_one_symbol(
     db: &Connection,
     name: &str,
@@ -35,6 +36,7 @@ pub fn resolve_one_symbol(
     Ok(symbols[0].clone())
 }
 
+#[allow(dead_code)]
 pub fn resolve_one_file(
     db: &Connection,
     pattern: &str,
