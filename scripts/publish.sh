@@ -10,6 +10,8 @@ VERSION_FILE="Cargo.toml"
 CRATE_NAME="scip-cli"
 SMOKE_ATTEMPTS="${SCIP_CLI_PUBLISH_SMOKE_ATTEMPTS:-12}"
 SMOKE_SLEEP_SEC="${SCIP_CLI_PUBLISH_SMOKE_SLEEP_SEC:-15}"
+GH_SCRIPTS="${GH_SCRIPTS:-${HOME}/.claude/skills/gh/scripts}"
+SYNC_RELEASE="${GH_SCRIPTS}/sync-github-release.sh"
 
 usage() {
 	cat <<'EOF'
@@ -104,7 +106,7 @@ if [[ -n "${BUMP}" ]]; then
 	echo "New version: ${NEW_VERSION}"
 
 	git add "${VERSION_FILE}" Cargo.lock
-	git commit -m "Release ${NEW_VERSION}."
+	git commit -m "v${NEW_VERSION}"
 fi
 
 "${ROOT}/scripts/build.sh"
@@ -130,7 +132,7 @@ if has_local_mapping; then
 fi
 
 echo "Creating git tag v${VERSION}..."
-git tag -a "v${VERSION}" -m "Release ${VERSION}."
+git tag -a "v${VERSION}" -m "v${VERSION}"
 git push origin HEAD "v${VERSION}"
 
 REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true)"
@@ -138,19 +140,12 @@ if [[ -z "${REPO}" ]]; then
 	REPO="flesler/scip-cli-rust"
 fi
 
-if gh release view "v${VERSION}" -R "${REPO}" >/dev/null 2>&1; then
-	echo "GitHub release v${VERSION} already exists"
-else
-	echo "Creating GitHub release v${VERSION}..."
-	gh release create "v${VERSION}" -R "${REPO}" --title "v${VERSION}" --notes "$(cat <<EOF
-Release ${VERSION}.
-
+"${SYNC_RELEASE}" "${REPO}" "${VERSION}" --install "$(cat <<EOF
 \`\`\`bash
-cargo install ${CRATE_NAME} --version ${VERSION}
+cargo install ${CRATE_NAME} --version {{VERSION}}
 \`\`\`
 EOF
-)"
-fi
+)" --execute
 
 load_registry_token
 
