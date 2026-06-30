@@ -412,10 +412,7 @@ pub fn get_importer_paths(
     Ok(results)
 }
 
-pub fn get_members(
-    conn: &Connection,
-    symbol_id: i64,
-) -> anyhow::Result<Vec<FileSymbolRow>> {
+pub fn get_members(conn: &Connection, symbol_id: i64) -> anyhow::Result<Vec<FileSymbolRow>> {
     let row = sql::query_one(
         conn,
         "SELECT symbol FROM global_symbols WHERE id = ?",
@@ -500,31 +497,6 @@ pub fn get_def_location(conn: &Connection, symbol_id: i64) -> Option<(String, i6
     let start = sql::value_to_i64(&row[1])?;
     let end = sql::value_to_i64(&row[2])?;
     Some((path, start, end))
-}
-
-#[allow(dead_code)]
-pub fn get_symbol_location_from_mentions(
-    conn: &Connection,
-    symbol_id: i64,
-) -> Option<(String, i64)> {
-    let sql_query = "SELECT d.relative_path, c.start_line
-         FROM mentions m
-         JOIN chunks c ON m.chunk_id = c.id
-         JOIN documents d ON c.document_id = d.id
-         WHERE m.symbol_id = ? AND m.role = 0
-         LIMIT 1";
-    let row = sql::query_one(
-        conn,
-        sql_query,
-        &[&symbol_id as &dyn rusqlite::types::ToSql],
-    )
-    .ok()??;
-    if row.len() < 2 {
-        return None;
-    }
-    let path = sql::value_to_string(&row[0])?;
-    let line = sql::value_to_i64(&row[1])?;
-    Some((path, line))
 }
 
 pub fn resolve_document_path(conn: &Connection, symbol_str: &str) -> Option<String> {

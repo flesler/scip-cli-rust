@@ -75,7 +75,8 @@ fn tarjan_sccs(graph: &HashMap<String, Vec<String>>, nodes: &HashSet<String>) ->
                     *vertex_lowlink = (*vertex_lowlink).min(neighbor_index);
                 }
             }
-            if !found_unvisited && current_ni >= neighbors.len()
+            if !found_unvisited
+                && current_ni >= neighbors.len()
                 && lowlink.get(&vertex) == indices.get(&vertex)
             {
                 let mut component = Vec::new();

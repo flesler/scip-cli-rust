@@ -106,25 +106,6 @@ mod tests {
     }
 
     #[test]
-    fn test_symbols_is_type_or_interface_symbol() {
-        assert!(symbols::is_type_or_interface_symbol(
-            "scip-typescript npm app 1.0 src/`t.ts`/Foo#"
-        ));
-        assert!(symbols::is_type_or_interface_symbol(
-            "scip-typescript npm app 1.0 src/`t.ts`/FooProps#"
-        ));
-        assert!(symbols::is_type_or_interface_symbol(
-            "scip-typescript npm app 1.0 src/`t.ts`/Opts#typeLiteral0:verbose."
-        ));
-        assert!(!symbols::is_type_or_interface_symbol(
-            "scip-typescript npm app 1.0 src/`t.ts`/foo()."
-        ));
-        assert!(!symbols::is_type_or_interface_symbol(
-            "scip-typescript npm app 1.0 src/`t.ts`/Foo#run()."
-        ));
-    }
-
-    #[test]
     fn test_sql_escape_like() {
         let input = "test%value_";
         let escaped = sql::escape_like(input);
@@ -136,54 +117,6 @@ mod tests {
         let input = "foobar";
         let escaped = sql::escape_like(input);
         assert_eq!(escaped, "foobar");
-    }
-
-    #[test]
-    fn test_paths_normalize_path_scope() {
-        let path_str = "src/test.ts";
-        let project_root = std::path::Path::new("/project");
-        let result = paths::normalize_path_scope(Some(path_str), project_root);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_project_detect_language() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_dir = temp_dir.path();
-
-        // Test TypeScript detection
-        std::fs::write(project_dir.join("package.json"), "{}").unwrap();
-        let lang = project::detect_language(project_dir);
-        assert_eq!(lang, Some(project::Language::TypeScript));
-
-        // Clean up
-        std::fs::remove_file(project_dir.join("package.json")).unwrap();
-
-        // Test Python detection
-        std::fs::write(project_dir.join("pyproject.toml"), "[project]").unwrap();
-        let lang = project::detect_language(project_dir);
-        assert_eq!(lang, Some(project::Language::Python));
-    }
-
-    #[test]
-    fn test_project_detect_language_tsconfig() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_dir = temp_dir.path();
-
-        std::fs::write(project_dir.join("tsconfig.json"), "{}").unwrap();
-        let lang = project::detect_language(project_dir);
-        assert_eq!(lang, Some(project::Language::TypeScript));
-    }
-
-    #[test]
-    fn test_project_detect_language_typescript_over_python() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_dir = temp_dir.path();
-
-        std::fs::write(project_dir.join("package.json"), "{}").unwrap();
-        std::fs::write(project_dir.join("pyproject.toml"), "[project]").unwrap();
-        let lang = project::detect_language(project_dir);
-        assert_eq!(lang, Some(project::Language::TypeScript));
     }
 
     #[test]
@@ -235,92 +168,6 @@ mod tests {
     fn test_output_format_line_range_custom_separator() {
         let result = output::format_line_range(Some(0), Some(10), "_");
         assert_eq!(result, "1_11");
-    }
-
-    #[test]
-    fn test_sql_initialize_schema() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        let result = sql::initialize_schema(&conn);
-        assert!(result.is_ok());
-
-        // Verify tables exist
-        let tables: Vec<String> = conn
-            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect();
-
-        assert!(tables.contains(&"documents".to_string()));
-        assert!(tables.contains(&"global_symbols".to_string()));
-        assert!(tables.contains(&"chunks".to_string()));
-        assert!(tables.contains(&"mentions".to_string()));
-    }
-
-    #[test]
-    fn test_queries_resolve_symbol_exact_match() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        sql::initialize_schema(&conn).unwrap();
-
-        conn.execute(
-            "INSERT INTO global_symbols (symbol, display_name) VALUES (?1, ?2)",
-            rusqlite::params![
-                "scip-typescript npm test 1.0 src/`test.ts`/myFunc().",
-                "myFunc"
-            ],
-        )
-        .unwrap();
-
-        let results = queries::resolve_symbol(&conn, "myFunc", None, None, None).unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].2, Some("myFunc".to_string()));
-    }
-
-    #[test]
-    fn test_queries_resolve_symbol_no_match() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        sql::initialize_schema(&conn).unwrap();
-
-        let results = queries::resolve_symbol(&conn, "nonexistent", None, None, None).unwrap();
-        assert_eq!(results.len(), 0);
-    }
-
-    #[test]
-    fn test_queries_resolve_file_exact_match() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        sql::initialize_schema(&conn).unwrap();
-
-        conn.execute(
-            "INSERT INTO documents (relative_path) VALUES (?1)",
-            rusqlite::params!["src/test.ts"],
-        )
-        .unwrap();
-
-        let results = queries::resolve_file(&conn, "src/test.ts", None).unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0], "src/test.ts");
-    }
-
-    #[test]
-    fn test_queries_resolve_file_pattern_match() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        sql::initialize_schema(&conn).unwrap();
-
-        conn.execute(
-            "INSERT INTO documents (relative_path) VALUES (?1)",
-            rusqlite::params!["src/test.ts"],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO documents (relative_path) VALUES (?1)",
-            rusqlite::params!["src/other.ts"],
-        )
-        .unwrap();
-
-        let results = queries::resolve_file(&conn, "test", None).unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0], "src/test.ts");
     }
 
     #[test]

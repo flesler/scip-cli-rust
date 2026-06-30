@@ -52,8 +52,3 @@ pub fn find_project_root_and_language(
 pub fn find_project_root(start_dir: Option<&Path>) -> Option<std::path::PathBuf> {
     find_project_root_and_language(start_dir).map(|(root, _)| root)
 }
-
-#[allow(dead_code)]
-pub fn detect_language(project_root: &Path) -> Option<Language> {
-    find_project_root_and_language(Some(project_root)).map(|(_, lang)| lang)
-}

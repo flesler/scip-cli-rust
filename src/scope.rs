@@ -36,26 +36,6 @@ pub fn load_index_scope(project_root: &Path) -> Option<IndexScope> {
     Some(IndexScope { paths })
 }
 
-#[allow(dead_code)]
-pub fn save_index_scope(project_root: &Path, paths: Option<&[String]>) -> anyhow::Result<()> {
-    let path = scope_path(project_root);
-    match paths {
-        None | Some(&[]) => {
-            if path.is_file() {
-                fs::remove_file(&path)?;
-            }
-        }
-        Some(paths) => {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let data = serde_json::json!({ "paths": paths });
-            fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&data)?))?;
-        }
-    }
-    Ok(())
-}
-
 pub fn project_in_scope(project: &Path, scope_paths: &[String]) -> bool {
     let proj = project.to_string_lossy().replace('\\', "/");
     for prefix in scope_paths {

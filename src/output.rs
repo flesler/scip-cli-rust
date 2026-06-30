@@ -1,5 +1,3 @@
-use std::env;
-
 use crate::symbols;
 
 pub const DEFAULT_MAX_DEF_LINES: usize = 80;
@@ -28,21 +26,6 @@ pub fn maybe_print_symbol_header(label: &str, show_header: bool) {
     if show_header {
         println!("{}", label);
     }
-}
-
-#[allow(dead_code)]
-pub fn warn_ambiguous(name: &str, matches: &[(i64, String, Option<String>)], context: &str) {
-    if matches.len() <= 1 {
-        return;
-    }
-    let label = ambiguous_label(&matches[0].1);
-    eprintln!(
-        "Ambiguous {} '{}' ({} matches). Using first match: {}",
-        context,
-        name,
-        matches.len(),
-        label
-    );
 }
 
 pub fn warn_ambiguous_refs(
@@ -83,23 +66,6 @@ pub fn limit_and_warn<T>(items: Vec<T>, limit: usize, label: &str) -> Vec<T> {
         );
     }
     items.into_iter().take(limit).collect()
-}
-
-#[allow(dead_code)]
-pub fn resolve_max_def_lines(cli_value: Option<usize>) -> anyhow::Result<usize> {
-    if let Some(v) = cli_value {
-        return Ok(v);
-    }
-    if let Ok(env_val) = env::var("SCIP_CLI_MAX_DEF_LINES") {
-        let value: usize = env_val.parse().map_err(|_| {
-            anyhow::anyhow!(
-                "Invalid SCIP_CLI_MAX_DEF_LINES: expected an integer, got {:?}",
-                env_val
-            )
-        })?;
-        return Ok(value);
-    }
-    Ok(DEFAULT_MAX_DEF_LINES)
 }
 
 pub fn format_def_body(

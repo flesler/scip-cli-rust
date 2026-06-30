@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 pub fn looks_like_file_target(target: &str) -> bool {
     if target.contains('/') || target.contains('\\') {
         return true;

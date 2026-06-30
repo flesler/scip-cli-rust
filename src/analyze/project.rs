@@ -8,15 +8,9 @@ use crate::analyze::graph::{fetch_file_edges, find_longer_cycles, FILE_EDGES_SQL
 use crate::analyze::live::{
     file_has_scip_importers, has_same_file_reference_usage, has_same_file_usage_mention, LiveIndex,
 };
-use crate::analyze::sections::{preface_for, Check, Priority, RowBudget};
 use crate::paths::{path_filter_sql, path_filter_sql_any, path_in_scope};
 use crate::sql;
 use crate::symbols::is_module_symbol;
-
-#[allow(dead_code)]
-fn scope_suffix(scope: Option<&str>) -> String {
-    scope.map(|s| format!(" [{}]", s)).unwrap_or_default()
-}
 
 fn cycle_touches_scope(cycle_line: &str, scope: &str) -> bool {
     use std::sync::LazyLock;
@@ -627,85 +621,4 @@ pub fn top_coupling(
         })
         .take(limit)
         .collect()
-}
-
-#[allow(dead_code)]
-pub fn run_all(
-    conn: &rusqlite::Connection,
-    limit: usize,
-    include_tests: bool,
-    scope: Option<&str>,
-    priorities: Option<&std::collections::HashSet<Priority>>,
-) -> Vec<crate::analyze::common::Section> {
-    let suffix = scope_suffix(scope);
-    let checks = vec![
-        Check {
-            key: "cycles".to_string(),
-            priority: Priority::High,
-            title: format!("Cycles (file dependencies){}", suffix),
-            run: Box::new(move |c, l| cycles(c, l, include_tests, scope)),
-            false_positive_preface: preface_for("cycles").map(|s| s.to_string()),
-        },
-        Check {
-            key: "unreferenced".to_string(),
-            priority: Priority::High,
-            title: format!("Unreferenced symbols (no refs){}", suffix),
-            run: Box::new(move |c, l| unreferenced_symbols(c, l, include_tests, scope)),
-            false_positive_preface: preface_for("unreferenced").map(|s| s.to_string()),
-        },
-        Check {
-            key: "dead_exports".to_string(),
-            priority: Priority::High,
-            title: format!("Dead exports (no in-file or external use){}", suffix),
-            run: Box::new(move |c, l| dead_exports(c, l, include_tests, scope)),
-            false_positive_preface: preface_for("dead_exports").map(|s| s.to_string()),
-        },
-        Check {
-            key: "stale_types".to_string(),
-            priority: Priority::High,
-            title: format!("Stale types (no external consumers){}", suffix),
-            run: Box::new(move |c, l| stale_types(c, l, include_tests, scope)),
-            false_positive_preface: preface_for("stale_types").map(|s| s.to_string()),
-        },
-        Check {
-            key: "same_file_only".to_string(),
-            priority: Priority::Medium,
-            title: format!("Same-file only (in-file use, not exported){}", suffix),
-            run: Box::new(move |c, l| same_file_only(c, l, include_tests, scope)),
-            false_positive_preface: preface_for("same_file_only").map(|s| s.to_string()),
-        },
-        Check {
-            key: "test_only".to_string(),
-            priority: Priority::Low,
-            title: format!(
-                "Test-only consumers (index may miss same-file calls){}",
-                suffix
-            ),
-            run: Box::new(move |c, l| symbols_test_only_consumers(c, l, include_tests, scope)),
-            false_positive_preface: None,
-        },
-        Check {
-            key: "top_coupling".to_string(),
-            priority: Priority::Low,
-            title: format!("Top coupling (file pairs){}", suffix),
-            run: Box::new(move |c, l| top_coupling(c, l, include_tests, scope)),
-            false_positive_preface: None,
-        },
-        Check {
-            key: "bottlenecks".to_string(),
-            priority: Priority::Low,
-            title: format!("Bottlenecks (fan-in x fan-out){}", suffix),
-            run: Box::new(move |c, l| bottlenecks(c, l, include_tests, scope)),
-            false_positive_preface: None,
-        },
-        Check {
-            key: "hotspots".to_string(),
-            priority: Priority::Low,
-            title: format!("Hotspots (most referenced){}", suffix),
-            run: Box::new(move |c, l| hotspots(c, l, include_tests, scope)),
-            false_positive_preface: None,
-        },
-    ];
-    let mut budget = RowBudget::new(limit);
-    crate::analyze::sections::run_checks(checks, conn, limit, priorities, Some(&mut budget))
 }

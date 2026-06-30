@@ -5,9 +5,6 @@ use std::sync::LazyLock;
 
 use crate::symbols::{extract_leaf_name, is_module_symbol};
 
-#[allow(dead_code)]
-pub const DEFAULT_LIMIT: usize = 20;
-
 pub const SYM_DEF_JOIN: &str = r#"
     JOIN defn_enclosing_ranges sym_def ON sym_def.symbol_id = gs.id
     JOIN documents def_d ON sym_def.document_id = def_d.id

@@ -1,7 +1,6 @@
 // Priority ordering and filtering for analyze dashboards
 
 use std::collections::HashSet;
-use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Priority {
@@ -34,32 +33,6 @@ impl std::str::FromStr for Priority {
 }
 
 const ORDER: &[Priority] = &[Priority::High, Priority::Medium, Priority::Low];
-
-#[allow(dead_code)]
-pub fn parse_priorities(value: Option<&str>) -> Option<HashSet<Priority>> {
-    let value = value?;
-    let mut out = HashSet::new();
-    for part in value.replace(' ', "").split(',') {
-        if part.is_empty() {
-            continue;
-        }
-        if let Ok(p) = Priority::from_str(part) {
-            out.insert(p);
-        } else {
-            let allowed = ORDER
-                .iter()
-                .map(|p| p.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            eprintln!(
-                "unknown analyze priority {:?} (use {} or 1/2/3)",
-                part, allowed
-            );
-            return None;
-        }
-    }
-    Some(out)
-}
 
 type CheckFn<'a> = Box<dyn Fn(&rusqlite::Connection, usize) -> Vec<String> + 'a>;
 

@@ -41,11 +41,6 @@ impl SymbolKind {
             _ => None,
         }
     }
-
-    #[allow(dead_code)]
-    pub fn filterable_values() -> Vec<&'static str> {
-        vec!["function", "method", "class", "property"]
-    }
 }
 
 pub fn kind_sql_clause(kind: &str) -> &'static str {
@@ -56,14 +51,6 @@ pub fn kind_sql_clause(kind: &str) -> &'static str {
         "property" => " AND gs.symbol LIKE '%#typeLiteral%'",
         _ => "",
     }
-}
-
-#[allow(dead_code)]
-pub fn is_variable_symbol(s: &str) -> bool {
-    if s.ends_with('/') || s.contains(").(") || s.contains("#typeLiteral") {
-        return false;
-    }
-    s.ends_with('.') && !s.ends_with("().")
 }
 
 pub fn sql_exclude_variable_symbols(column: &str) -> String {
@@ -78,27 +65,6 @@ pub fn sql_exclude_variable_symbols(column: &str) -> String {
 
 pub fn is_module_symbol(s: &str) -> bool {
     s.ends_with('/')
-}
-
-#[allow(dead_code)]
-pub fn is_type_or_interface_symbol(s: &str) -> bool {
-    if s.ends_with('/') || s.ends_with("().") {
-        return false;
-    }
-    if s.contains("#typeLiteral") {
-        return true;
-    }
-    let tail = s.rsplit('/').next().unwrap_or(s);
-    tail.contains('#')
-}
-
-#[allow(dead_code)]
-pub fn cycle_edge_type_sql(column: &str) -> String {
-    let c = column;
-    format!(
-        "({} LIKE '%().' OR {} LIKE '%/' OR ({} NOT LIKE '%#%' AND {} NOT LIKE '%#typeLiteral%'))",
-        c, c, c, c
-    )
 }
 
 pub fn cycle_runtime_edge_sql(column: &str) -> String {

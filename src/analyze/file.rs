@@ -431,22 +431,6 @@ pub fn coupling_for(conn: &rusqlite::Connection, relative_path: &str, limit: usi
         .collect()
 }
 
-#[allow(dead_code)]
-pub fn count_file_importers(conn: &rusqlite::Connection, relative_path: &str) -> usize {
-    let symbols = match crate::queries::get_file_symbols(conn, relative_path, None) {
-        Ok(s) => s,
-        Err(_) => return 0,
-    };
-    if symbols.is_empty() {
-        return 0;
-    }
-    let symbol_ids: Vec<i64> = symbols.iter().map(|(id, _, _, _, _)| *id).collect();
-    match crate::queries::get_importer_paths(conn, &symbol_ids, relative_path, None) {
-        Ok(paths) => paths.len(),
-        Err(_) => 0,
-    }
-}
-
 pub fn top_symbol_pressure(
     conn: &rusqlite::Connection,
     relative_path: &str,

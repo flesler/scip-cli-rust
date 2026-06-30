@@ -59,60 +59,8 @@ pub fn query_one(
     }
 }
 
-/// Execute a statement (INSERT, UPDATE, DELETE, etc).
-#[allow(dead_code)]
-pub fn execute(
-    conn: &Connection,
-    sql: &str,
-    params: &[&dyn rusqlite::types::ToSql],
-) -> rusqlite::Result<usize> {
-    if debug::is_debug() {
-        let truncated = if sql.len() > 200 { &sql[..200] } else { sql };
-        eprintln!("SQL: {} | params: {:?}", truncated.trim(), params.len());
-    }
-    conn.execute(sql, params_from_iter(params))
-}
-
 pub fn escape_like(s: &str) -> String {
     s.replace('%', "\\%").replace('_', "\\_")
-}
-
-/// Create the standard SCIP-like schema for testing.
-#[allow(dead_code)]
-pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS documents (
-            id INTEGER PRIMARY KEY,
-            relative_path TEXT NOT NULL UNIQUE
-        );
-        CREATE TABLE IF NOT EXISTS chunks (
-            id INTEGER PRIMARY KEY,
-            document_id INTEGER NOT NULL,
-            start_line INTEGER NOT NULL,
-            end_line INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS global_symbols (
-            id INTEGER PRIMARY KEY,
-            symbol TEXT NOT NULL UNIQUE,
-            display_name TEXT,
-            kind INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS mentions (
-            chunk_id INTEGER NOT NULL,
-            symbol_id INTEGER NOT NULL,
-            role INTEGER NOT NULL,
-            PRIMARY KEY (chunk_id, symbol_id, role)
-        );
-        CREATE TABLE IF NOT EXISTS defn_enclosing_ranges (
-            id INTEGER PRIMARY KEY,
-            document_id INTEGER NOT NULL,
-            symbol_id INTEGER NOT NULL,
-            start_line INTEGER NOT NULL,
-            start_char INTEGER NOT NULL DEFAULT 0,
-            end_line INTEGER NOT NULL,
-            end_char INTEGER NOT NULL DEFAULT 0
-        );",
-    )
 }
 
 pub fn configure_read_connection(conn: &Connection) {

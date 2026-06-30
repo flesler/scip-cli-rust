@@ -1,40 +1,6 @@
 // Path scope helpers for --path filtering
 
-use std::path::Path;
-
 use crate::sql;
-
-#[allow(dead_code)]
-pub fn normalize_path_scope(
-    path_arg: Option<&str>,
-    project_root: &Path,
-) -> anyhow::Result<Option<String>> {
-    let path_arg = match path_arg {
-        Some(p) if !p.is_empty() => p,
-        _ => return Ok(None),
-    };
-    let root = project_root
-        .canonicalize()
-        .unwrap_or_else(|_| project_root.to_path_buf());
-    let candidate = {
-        let p = Path::new(path_arg);
-        if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            root.join(p)
-        }
-    };
-    let candidate = candidate.canonicalize().unwrap_or(candidate);
-    let rel = candidate
-        .strip_prefix(&root)
-        .map_err(|_| anyhow::anyhow!("--path escapes project root: {}", path_arg))?;
-    let text = rel.to_string_lossy().replace('\\', "/");
-    if text.is_empty() {
-        Ok(Some(".".to_string()))
-    } else {
-        Ok(Some(text))
-    }
-}
 
 pub fn path_in_scope(relative_path: &str, scope: Option<&str>) -> bool {
     let scope = match scope {
