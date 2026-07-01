@@ -406,13 +406,19 @@ fn convert_scip_to_db(
 fn postprocess_index(db_path: &Path) -> anyhow::Result<()> {
     let conn = Connection::open(db_path)?;
     conn.execute_batch("PRAGMA foreign_keys = OFF")?;
-    trim_unused_columns(&conn)?;
+
+    // Read SCIP_CLI_KEEP_EXTERNAL env var (defaults to false)
+    let keep_external = std::env::var("SCIP_CLI_KEEP_EXTERNAL")
+        .map(|v| v == "1")
+        .unwrap_or(false);
+
+    trim_unused_columns(&conn, keep_external)?;
     trim_mentions_to_known_symbols(&conn)?;
     trim_defn_to_known_symbols(&conn)?;
     Ok(())
 }
 
-fn trim_unused_columns(conn: &Connection) -> anyhow::Result<()> {
+fn trim_unused_columns(conn: &Connection, keep_external: bool) -> anyhow::Result<()> {
     conn.execute_batch(
         "
         CREATE TABLE documents_new (
@@ -426,6 +432,29 @@ fn trim_unused_columns(conn: &Connection) -> anyhow::Result<()> {
     )?;
 
     let exclude = symbols::sql_exclude_variable_symbols("symbol");
+
+    // Build the WHERE clause: exclude variables AND optionally require definitions
+    let mut where_clauses = vec![exclude];
+    if !keep_external {
+        // Keep symbols that are either:
+        // 1. Defined in the project (have defn_enclosing_ranges entries)
+        // 2. Structural symbols needed for type analysis (type literals, parameters)
+        // 3. Functions/methods (even without defs, they may be project code)
+        //
+        // SCIP symbol format patterns (language-agnostic):
+        // - %typeLiteral% : Type/interface fields (e.g., Options#typeLiteral0:verbose.)
+        // - %).(% : Function parameters (e.g., greet().(name))
+        // - %().% : Functions and methods (e.g., Widget.run()., greet().)
+        where_clauses.push(
+            "EXISTS (SELECT 1 FROM defn_enclosing_ranges der WHERE der.symbol_id = global_symbols.id) \
+             OR symbol LIKE '%typeLiteral%' \
+             OR symbol LIKE '%).(%' \
+             OR symbol LIKE '%().%'".to_string()
+        );
+    }
+
+    let where_clause = where_clauses.join(" AND ");
+
     conn.execute_batch(&format!(
         "CREATE TABLE global_symbols_new (
             id INTEGER PRIMARY KEY,
@@ -438,7 +467,7 @@ fn trim_unused_columns(conn: &Connection) -> anyhow::Result<()> {
         WHERE {};
         DROP TABLE global_symbols;
         ALTER TABLE global_symbols_new RENAME TO global_symbols;",
-        exclude
+        where_clause
     ))?;
 
     Ok(())

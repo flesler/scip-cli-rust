@@ -341,6 +341,10 @@ fn parity_cases() -> Vec<Case> {
             "symbols_bare_filename",
             vec!["symbols", "helper.ts", "--limit", "10"],
         ),
+        Case::new(
+            "symbols_freq",
+            vec!["symbols", HELPER_FILE, "--freq", "--limit", "10"],
+        ),
         Case::new("code_single", vec!["code", FN_GREET, "--limit", "1"]),
         Case::new(
             "code_multi_snippet",

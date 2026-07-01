@@ -648,8 +648,8 @@ pub fn get_deps_for_symbol(
          FROM mentions m
          JOIN chunks c ON m.chunk_id = c.id
          JOIN global_symbols gs ON m.symbol_id = gs.id
-         LEFT JOIN defn_enclosing_ranges def_der ON def_der.symbol_id = gs.id
-         LEFT JOIN documents def_d ON def_der.document_id = def_d.id
+         JOIN defn_enclosing_ranges def_der ON def_der.symbol_id = gs.id
+         JOIN documents def_d ON def_der.document_id = def_d.id
          WHERE c.document_id = ?
            AND c.start_line <= ?
            AND c.end_line >= ?
@@ -699,8 +699,8 @@ pub fn get_deps_for_file(
          FROM mentions m
          JOIN chunks c ON m.chunk_id = c.id
          JOIN global_symbols gs ON m.symbol_id = gs.id
-         LEFT JOIN defn_enclosing_ranges def_der ON def_der.symbol_id = gs.id
-         LEFT JOIN documents def_d ON def_der.document_id = def_d.id
+         JOIN defn_enclosing_ranges def_der ON def_der.symbol_id = gs.id
+         JOIN documents def_d ON def_der.document_id = def_d.id
          WHERE c.document_id IN (
                SELECT id FROM documents WHERE relative_path = ?
            )

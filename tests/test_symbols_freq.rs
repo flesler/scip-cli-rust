@@ -49,7 +49,7 @@ fn test_secondary_sort_by_name_for_ties() {
 fn test_combined_frequency_and_alphabetical_sort() {
     let mut items = [("zebra", 2), ("foo", 3), ("alpha", 2), ("bar", 1)];
 
-    items.sort_by(|a, b| Reverse(b.1).cmp(&Reverse(a.1)).then_with(|| a.0.cmp(b.0)));
+    items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
 
     assert_eq!(items[0].0, "foo"); // freq 3
     assert_eq!(items[0].1, 3);

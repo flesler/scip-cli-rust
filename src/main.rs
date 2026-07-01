@@ -179,6 +179,9 @@ enum Commands {
         /// Index only tsconfig projects under PATH (repeatable; persisted until full reindex)
         #[arg(long)]
         path: Vec<String>,
+        /// Keep external library symbols without definitions (increases index size ~5x)
+        #[arg(long)]
+        with_external: bool,
     },
 }
 
@@ -266,8 +269,11 @@ fn main() -> Result<()> {
         } => {
             commands::analyze::main(target, path, limit, include_tests, priority)?;
         }
-        Commands::Reindex { path } => {
-            commands::reindex::main(path)?;
+        Commands::Reindex {
+            path,
+            with_external,
+        } => {
+            commands::reindex::main(path, with_external)?;
         }
     }
 

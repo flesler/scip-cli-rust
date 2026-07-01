@@ -2,6 +2,13 @@
 # Bump version (optional), test, tag, push, GitHub release, crates.io publish,
 # then smoke-test cargo install, verify version, uninstall, restore local mapping.
 set -euo pipefail
+
+if [ ! -t 1 ]; then
+    echo "Error: publish.sh must be run unfiltered (stdout is piped)" >&2
+    echo "Run directly without | tail, | head, etc." >&2
+    exit 1
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
