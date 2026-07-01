@@ -99,6 +99,7 @@ enum Commands {
         paths_only: bool,
     },
     /// List symbols in a file
+    /// List symbols in a file
     Symbols {
         /// File path or pattern
         file: String,
@@ -108,6 +109,9 @@ enum Commands {
         /// Limit results to a file or directory under the project root
         #[arg(long)]
         path: Option<String>,
+        /// Sort symbols by frequency of occurrence (most common first)
+        #[arg(long)]
+        freq: bool,
     },
     /// Find reverse dependencies of a file
     Rdeps {
@@ -223,8 +227,13 @@ fn main() -> Result<()> {
         } => {
             commands::search::main(pattern, kind, limit, path, names_only, paths_only)?;
         }
-        Commands::Symbols { file, limit, path } => {
-            commands::symbols::main(file, limit, path)?;
+        Commands::Symbols {
+            file,
+            limit,
+            path,
+            freq,
+        } => {
+            commands::symbols::main(file, limit, path, freq)?;
         }
         Commands::Rdeps { file, limit, path } => {
             commands::rdeps::main(file, limit, path)?;

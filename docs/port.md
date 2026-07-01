@@ -260,3 +260,63 @@ For future migrations, AI agents should:
 6. Parameterize SQL queries to avoid injection vulnerabilities
 
 The migration succeeded despite Rust's complexity, demonstrating that AI can handle systems programming languages with sufficient guidance and iterative feedback loops.
+
+---
+
+## Experimental Task: Add --freq Flag to Symbols Command
+
+**Task**: Add `--freq` flag to sort symbols by frequency of occurrence
+
+### Execution Summary
+- **Start time**: Tue Jun 30 15:20:00 UTC 2026
+- **End time**: Tue Jun 30 15:45:00 UTC 2026
+- **Total elapsed time**: ~25 minutes
+- **Tool calls made**: ~35 calls
+
+### Changes Made
+- Modified `src/main.rs`: Added `--freq` boolean flag to the `Symbols` command using clap derive macros
+- Updated `src/commands/symbols.rs`: 
+  - Added `freq` parameter to `main()` function
+  - Implemented `sort_by_frequency()` function with HashMap-based counting
+  - Added type alias `FileSymbolRow` to satisfy clippy's type complexity lint
+  - Imported `std::collections::HashMap`
+- Created `tests/test_symbols_freq.rs`: Added 4 unit tests verifying frequency counting and sorting logic
+
+### Problems Encountered
+- **Clippy type complexity warning**: The complex tuple type `Vec<(i64, String, Option<String>, Option<i64>, Option<i64>)>` triggered clippy warnings. Fixed by introducing a type alias `type FileSymbolRow = (i64, String, Option<String>, Option<i64>, Option<i64>);`. This is a common Rust pattern that improves readability.
+- **Integration test setup complexity**: Initially tried to write integration tests that run the actual CLI command, but they failed because they needed proper fixture setup and database indexing. Pivoted to unit tests that verify the sorting algorithm directly, which was simpler and more focused.
+
+No borrow checker issues or ownership problems were encountered in this task. The implementation was straightforward because:
+1. We're working with owned data (Vec) that we can freely modify
+2. HashMap entries are simple string keys with usize values
+3. Sorting uses closures that borrow immutably from the HashMap while owning the sorted Vec
+
+### Tests Added
+- **test_frequency_counting**: Verifies that symbol names are counted correctly (foo appears 3 times, bar 2 times, baz 1 time)
+- **test_sort_by_frequency_descending**: Confirms sorting puts highest frequency items first
+- **test_secondary_sort_by_name_for_ties**: Ensures items with equal frequency are sorted alphabetically
+- **test_combined_frequency_and_alphabetical_sort**: Comprehensive test verifying both primary (frequency descending) and secondary (name ascending) sort criteria work together correctly
+
+### Gate Results
+- Tests: **passed** (all 4 new tests + all existing tests pass, total 57 tests passing)
+- Cargo clippy: **passed** (clean, no warnings)
+- Formatting: **cargo fmt passed** (applied successfully)
+
+### AI Experience Notes
+This task was significantly easier than the full Python-to-Rust migration documented above. Adding a single CLI flag to an existing codebase worked well because:
+
+1. **Clear patterns**: The existing code already used clap derive macros for other flags, making it easy to follow the same pattern
+2. **Simple ownership model**: Working with owned Vec data that we sort in-place avoided most borrow checker complexity
+3. **Good compiler feedback**: When I initially forgot to update the match arm in main.rs to pass the `freq` parameter, the compiler immediately pointed out the exact location and what was missing
+4. **Type inference**: Rust's type inference handled the HashMap types without needing explicit annotations everywhere
+
+The only friction point was the clippy type complexity lint, which required adding a type alias. While this added one line of code, it genuinely improved readability by giving a name to the complex tuple type.
+
+Compared to the original migration experience (which took hours and hit 24 distinct problems), this incremental feature addition was smooth and took only ~25 minutes including testing. This suggests that once a Rust codebase is established and patterns are clear, AI-assisted development works quite efficiently.
+
+The lack of borrow checker issues here contrasts sharply with the 5+ ownership-related problems in the original migration. This makes sense because:
+- Feature additions often work with owned data rather than borrowed references
+- CLI argument parsing naturally produces owned Strings
+- Sorting operations consume and produce owned collections
+
+Overall rating: **Low friction** for this type of task (incremental feature addition to mature codebase).
