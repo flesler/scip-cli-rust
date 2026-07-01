@@ -1,6 +1,6 @@
 [package]
 name = "scip-cli"
-version = "2.5.0"
+version = "2.6.0"
 edition = "2021"
 authors = ["Ariel Flesler"]
 description = "Fast code intelligence via SCIP indexes"
