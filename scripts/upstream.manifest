@@ -10,3 +10,4 @@ tests/fixtures|tests/fixtures|
 CODE_OF_CONDUCT.md|CODE_OF_CONDUCT.md|
 SECURITY.md|SECURITY.md|
 LICENSE|LICENSE|
+.cursor/commands|.cursor/commands|
