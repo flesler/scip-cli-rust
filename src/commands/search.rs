@@ -6,9 +6,20 @@ use crate::source;
 use crate::sql;
 use crate::symbols;
 use anyhow::Result;
+use std::collections::HashSet;
+
+type SearchResult = (String, String, String, String); // (path, line, kind, name)
 
 fn is_qualified_pattern(pattern: &str) -> bool {
     pattern.contains('.') && !pattern.contains('/') && !pattern.contains('*')
+}
+
+fn search_rank_sql() -> &'static str {
+    " ORDER BY CASE WHEN gs.symbol LIKE '%#typeLiteral%' THEN 1 ELSE 0 END, length(gs.symbol)"
+}
+
+fn result_key(result: &SearchResult) -> (String, String, String) {
+    (result.0.clone(), result.1.clone(), result.3.clone())
 }
 
 fn resolve_file_path(
@@ -43,6 +54,116 @@ fn is_noisy_symbol(symbol_str: &str) -> bool {
     symbol_str.contains(").(")
 }
 
+fn row_to_result(
+    db: &rusqlite::Connection,
+    project_root: &std::path::Path,
+    symbol_id: i64,
+    symbol_str: &str,
+    start_line: Option<i64>,
+    doc_path: Option<&str>,
+) -> SearchResult {
+    let kind_display = symbols::infer_kind(symbol_str).to_string();
+    let symbol_name = symbols::extract_leaf_name(symbol_str);
+    if let Some((file_path, resolved_start, _)) =
+        source::resolve_def_location(db, project_root, symbol_id, symbol_str)
+    {
+        (
+            file_path,
+            format!("{}", resolved_start + 1),
+            kind_display,
+            symbol_name,
+        )
+    } else {
+        let file_path = resolve_file_path(db, symbol_str, doc_path);
+        let line = match start_line {
+            Some(sl) => format!("{}", sl + 1),
+            None => "?".to_string(),
+        };
+        (file_path, line, kind_display, symbol_name)
+    }
+}
+
+fn collect_unique_from_rows(
+    db: &rusqlite::Connection,
+    project_root: &std::path::Path,
+    rows: &[Vec<rusqlite::types::Value>],
+    limit: usize,
+    kind: Option<&str>,
+) -> Vec<SearchResult> {
+    let parsed_kind = kind.and_then(symbols::SymbolKind::parse);
+    let mut results: Vec<SearchResult> = Vec::new();
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+
+    for row in rows {
+        if row.len() < 5 {
+            continue;
+        }
+        let symbol_id = match sql::value_to_i64(&row[0]) {
+            Some(id) => id,
+            None => continue,
+        };
+        let symbol_str = match sql::value_to_string(&row[1]) {
+            Some(s) => s,
+            None => continue,
+        };
+        if is_noisy_symbol(&symbol_str) {
+            continue;
+        }
+        if let Some(k) = parsed_kind {
+            if symbols::infer_kind(&symbol_str) != k {
+                continue;
+            }
+        }
+
+        let start_line = sql::value_to_i64(&row[3]);
+        let doc_path = sql::value_to_string(&row[4]);
+        let result = row_to_result(
+            db,
+            project_root,
+            symbol_id,
+            &symbol_str,
+            start_line,
+            doc_path.as_deref(),
+        );
+        let key = result_key(&result);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.insert(key);
+        results.push(result);
+        if results.len() > limit {
+            break;
+        }
+    }
+
+    output::limit_and_warn(results, limit, "results")
+}
+
+fn search_results_from_symbols(
+    db: &rusqlite::Connection,
+    project_root: &std::path::Path,
+    symbols: Vec<(i64, String, Option<String>)>,
+    limit: usize,
+) -> Vec<SearchResult> {
+    let mut results: Vec<SearchResult> = Vec::new();
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+
+    for (symbol_id, symbol_str, _) in symbols {
+        let result = row_to_result(db, project_root, symbol_id, &symbol_str, None, None);
+        let key = result_key(&result);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.insert(key);
+        results.push(result);
+        if results.len() > limit {
+            break;
+        }
+    }
+
+    output::limit_and_warn(results, limit, "results")
+}
+
 pub fn main(
     pattern: Vec<String>,
     kind: Option<String>,
@@ -60,15 +181,14 @@ pub fn main(
 
     let (db, project_root) = session::setup()?;
     let path_scope = path.as_deref();
+    let kind_ref = kind.as_deref();
 
-    // Separate qualified vs non-qualified patterns (matches Python logic)
     let mut resolved_symbols: Vec<(i64, String, Option<String>)> = Vec::new();
     let mut like_patterns: Vec<String> = Vec::new();
 
     for pat in &pattern {
         if is_qualified_pattern(pat) {
-            let syms =
-                queries::resolve_symbol(&db, pat, kind.as_deref(), Some(limit + 1), path_scope)?;
+            let syms = queries::resolve_symbol(&db, pat, kind_ref, Some(limit + 1), path_scope)?;
             if !syms.is_empty() {
                 resolved_symbols.extend(syms);
                 continue;
@@ -77,14 +197,32 @@ pub fn main(
         like_patterns.push(pat.clone());
     }
 
-    // If all patterns were qualified and resolved, use symbol-based results
     if !resolved_symbols.is_empty() && like_patterns.is_empty() {
-        let results = output::limit_and_warn(resolved_symbols, limit, "results");
-        print_results(&db, &project_root, results, names_only, paths_only);
+        let results = search_results_from_symbols(&db, &project_root, resolved_symbols, limit);
+        print_formatted_results(results, names_only, paths_only);
         return Ok(());
     }
 
-    // Build combined SQL query for like_patterns (matches Python's OR-based approach)
+    let prefill = if resolved_symbols.is_empty() {
+        Vec::new()
+    } else {
+        search_results_from_symbols(&db, &project_root, resolved_symbols, limit)
+    };
+
+    if like_patterns.is_empty() {
+        if prefill.is_empty() {
+            let pattern_str = pattern
+                .iter()
+                .map(|p| format!("'{}'", p))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            eprintln!("No symbols found matching {}", pattern_str);
+            std::process::exit(1);
+        }
+        print_formatted_results(prefill, names_only, paths_only);
+        return Ok(());
+    }
+
     let (_path_clause, path_params) = paths::path_filter_sql(&db, path_scope, "d")?;
     let kind_clause = if let Some(ref k) = kind {
         symbols::kind_sql_clause(k).to_string()
@@ -105,20 +243,20 @@ pub fn main(
     }
 
     let where_clause = pattern_clauses.join(" OR ");
-    let fetch_limit = std::cmp::max(limit + 1, limit * 5 + 1);
+    let scan_limit = std::cmp::max(limit * 50, 1000);
 
     let sql_query = format!(
-        "SELECT gs.id, gs.symbol, gs.display_name, der.start_line, d.relative_path FROM global_symbols gs {} WHERE ({}){} {}",
-        join_docs, where_clause, kind_clause, "LIMIT ?"
+        "SELECT gs.id, gs.symbol, gs.display_name, der.start_line, d.relative_path FROM global_symbols gs {} WHERE ({}){}{} LIMIT ?",
+        join_docs, where_clause, kind_clause, search_rank_sql()
     );
-    pattern_params.push(Box::new(fetch_limit as i64));
+    pattern_params.push(Box::new(scan_limit as i64));
 
     let param_refs: Vec<&dyn rusqlite::types::ToSql> =
         pattern_params.iter().map(|p| p.as_ref()).collect();
     let rows = sql::query_all(&db, &sql_query, &param_refs)?;
 
-    if rows.is_empty() && resolved_symbols.is_empty() {
-        let pattern_str = pattern
+    if rows.is_empty() && prefill.is_empty() {
+        let pattern_str = like_patterns
             .iter()
             .map(|p| format!("'{}'", p))
             .collect::<Vec<_>>()
@@ -131,114 +269,45 @@ pub fn main(
         std::process::exit(1);
     }
 
-    // Process rows from combined query
-    let mut results: Vec<(String, String, String, String)> = Vec::new(); // (path, line, kind, name)
-    for row in &rows {
-        if row.len() < 5 {
-            continue;
-        }
-        let symbol_id = match sql::value_to_i64(&row[0]) {
-            Some(id) => id,
-            None => continue,
-        };
-        let symbol_str = match sql::value_to_string(&row[1]) {
-            Some(s) => s,
-            None => continue,
-        };
-        let start_line = sql::value_to_i64(&row[3]);
-        let doc_path = sql::value_to_string(&row[4]);
+    let mut results = collect_unique_from_rows(&db, &project_root, &rows, limit, kind_ref);
 
-        if is_noisy_symbol(&symbol_str) {
-            continue;
-        }
-
-        let kind_display = symbols::infer_kind(&symbol_str).to_string();
-        let symbol_name = symbols::extract_leaf_name(&symbol_str);
-
-        let (file_path, line) = if let Some((p, s, _)) =
-            source::resolve_def_location(&db, &project_root, symbol_id, &symbol_str)
-        {
-            (p, format!("{}", s + 1))
+    if results.is_empty() && prefill.is_empty() {
+        let pattern_str = like_patterns
+            .iter()
+            .map(|p| format!("'{}'", p))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        if let Some(ref k) = kind {
+            eprintln!("No {} symbols found matching {}", k, pattern_str);
         } else {
-            let fp = resolve_file_path(&db, &symbol_str, doc_path.as_deref());
-            let l = match start_line {
-                Some(sl) => format!("{}", sl + 1),
-                None => "?".to_string(),
-            };
-            (fp, l)
-        };
-
-        results.push((file_path, line, kind_display, symbol_name));
+            eprintln!("No symbols found matching {}", pattern_str);
+        }
+        std::process::exit(1);
     }
 
-    let results = output::limit_and_warn(results, limit, "results");
-
-    // Merge prefill (qualified results) with combined query results
-    let final_results = if !resolved_symbols.is_empty() {
-        let prefill = build_symbol_results(&db, &project_root, resolved_symbols.clone());
-        let prefill = output::limit_and_warn(prefill, limit, "results");
-        let seen: std::collections::HashSet<(String, String)> = prefill
-            .iter()
-            .map(|(p, l, _, _)| (p.clone(), l.clone()))
-            .collect();
+    let final_results = if prefill.is_empty() {
+        results
+    } else {
+        let seen: HashSet<(String, String, String)> = prefill.iter().map(result_key).collect();
         let mut merged = prefill;
-        for r in results {
-            if !seen.contains(&(r.0.clone(), r.1.clone())) {
+        for r in results.drain(..) {
+            if !seen.contains(&result_key(&r)) {
                 merged.push(r);
             }
         }
         merged.into_iter().take(limit).collect()
-    } else {
-        results
     };
 
     print_formatted_results(final_results, names_only, paths_only);
     Ok(())
 }
 
-fn build_symbol_results(
-    db: &rusqlite::Connection,
-    project_root: &std::path::Path,
-    symbols: Vec<(i64, String, Option<String>)>,
-) -> Vec<(String, String, String, String)> {
-    symbols
-        .into_iter()
-        .map(|(id, sym, _)| {
-            let kind = symbols::infer_kind(&sym).to_string();
-            let name = symbols::extract_leaf_name(&sym);
-            if let Some((path, start_line, _)) =
-                source::resolve_def_location(db, project_root, id, &sym)
-            {
-                (path, format!("{}", start_line + 1), kind, name)
-            } else {
-                let fp = resolve_file_path(db, &sym, None);
-                (fp, "?".to_string(), kind, name)
-            }
-        })
-        .collect()
-}
-
-fn print_results(
-    db: &rusqlite::Connection,
-    project_root: &std::path::Path,
-    results: Vec<(i64, String, Option<String>)>,
-    names_only: bool,
-    paths_only: bool,
-) {
-    let formatted = build_symbol_results(db, project_root, results);
-    print_formatted_results(formatted, names_only, paths_only);
-}
-
-fn print_formatted_results(
-    results: Vec<(String, String, String, String)>,
-    names_only: bool,
-    paths_only: bool,
-) {
+fn print_formatted_results(results: Vec<SearchResult>, names_only: bool, paths_only: bool) {
     if paths_only {
         let mut unique_paths: Vec<String> = results
             .into_iter()
             .filter_map(|(p, _, _, _)| if p != "?" { Some(p) } else { None })
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<HashSet<_>>()
             .into_iter()
             .collect();
         unique_paths.sort();

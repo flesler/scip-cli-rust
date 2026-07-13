@@ -168,3 +168,31 @@ fn test_opts_ambiguous_refs_warns_with_counts() {
     assert!(stderr.contains("ext_refs="));
     assert!(stderr.contains(HOOK_A_FILE) || stderr.contains(HOOK_B_FILE));
 }
+
+#[test]
+fn test_search_dedupes_collapsed_type_literal_fields() {
+    let Some(fixture) = require_indexed_fixture() else {
+        return;
+    };
+    let (code, stdout, stderr) = run_cli(fixture, &["search", TYPE_ERROR_CODE, "--limit", "10"]);
+    assert_eq!(code, 0, "search failed: {}", stderr);
+    let lines: Vec<&str> = stdout.lines().filter(|ln| !ln.trim().is_empty()).collect();
+    let unique: std::collections::HashSet<&str> = lines.iter().copied().collect();
+    assert_eq!(
+        lines.len(),
+        unique.len(),
+        "duplicate search lines:\n{stdout}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|ln| ln.contains(TYPE_ERROR_CODE) && !ln.contains("property")),
+        "expected real ErrorCode type in output:\n{stdout}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|ln| { ln.contains(MUTATION_AGGREGATE_FILE) && ln.contains(FIELD_ERROR_CODE) }),
+        "expected errorCode field in output:\n{stdout}"
+    );
+}

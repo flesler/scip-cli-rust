@@ -21,3 +21,7 @@ pub const TYPE_BASE_STREAM: &str = "BaseStream";
 pub const TYPE_LABEL_FUNC: &str = "LabelFunc";
 pub const TYPE_BUTTON_PROPS: &str = "ButtonProps";
 pub const TYPE_OPTS: &str = "Opts";
+
+pub const MUTATION_AGGREGATE_FILE: &str = "src/models/MutationAggregate.ts";
+pub const TYPE_ERROR_CODE: &str = "ErrorCode";
+pub const FIELD_ERROR_CODE: &str = "errorCode";

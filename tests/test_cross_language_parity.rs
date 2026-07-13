@@ -5,6 +5,7 @@
 //! - Two indexed sessions (Python-indexed baseline, Rust-indexed regression pass)
 //! - Isolated HOME per session so caches do not collide
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,6 +23,9 @@ mod fixture {
     pub const CLASS_WIDGET: &str = "Widget";
     pub const CLASS_HANDLER: &str = "Handler";
     pub const TYPE_OPTS: &str = "Opts";
+    pub const MUTATION_AGGREGATE_FILE: &str = "src/models/MutationAggregate.ts";
+    pub const TYPE_ERROR_CODE: &str = "ErrorCode";
+    pub const FIELD_ERROR_CODE: &str = "errorCode";
 }
 
 static RUST_BIN: OnceLock<PathBuf> = OnceLock::new();
@@ -334,6 +338,10 @@ fn parity_cases() -> Vec<Case> {
             vec!["search", FN_GREET, "--names-only", "--limit", "3"],
         ),
         Case::new(
+            "search_dedupes_type_literal_fields",
+            vec!["search", TYPE_ERROR_CODE, "--limit", "10"],
+        ),
+        Case::new(
             "symbols_by_path",
             vec!["symbols", HELPER_FILE, "--limit", "10"],
         ),
@@ -512,6 +520,45 @@ fn test_all_parity_cases_rust_indexed() {
     for c in parity_cases() {
         compare(&c, session);
     }
+}
+
+#[test]
+fn test_search_dedupes_collapsed_type_literal_fields() {
+    let Some(session) = require_rust_session() else {
+        return;
+    };
+    let rs = run(
+        rust_bin(),
+        &["search", fixture::TYPE_ERROR_CODE, "--limit", "10"],
+        session,
+    );
+    assert_eq!(rs.code, 0, "search failed: {}", rs.stderr);
+    let lines: Vec<&str> = rs
+        .stdout
+        .lines()
+        .filter(|ln| !ln.trim().is_empty())
+        .collect();
+    let unique: HashSet<&str> = lines.iter().copied().collect();
+    assert_eq!(
+        lines.len(),
+        unique.len(),
+        "duplicate search lines:\n{}",
+        rs.stdout
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|ln| ln.contains(fixture::TYPE_ERROR_CODE) && !ln.contains("property")),
+        "expected real ErrorCode type in output:\n{}",
+        rs.stdout
+    );
+    assert!(
+        lines.iter().any(|ln| {
+            ln.contains(fixture::MUTATION_AGGREGATE_FILE) && ln.contains(fixture::FIELD_ERROR_CODE)
+        }),
+        "expected errorCode field in output:\n{}",
+        rs.stdout
+    );
 }
 
 #[test]
