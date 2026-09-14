@@ -263,6 +263,7 @@ pub fn run_all(
     priorities: Option<&std::collections::HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
     check_keys: Option<&std::collections::HashSet<String>>,
+    per_check_limit: Option<usize>,
 ) -> Vec<crate::analyze::common::Section> {
     let checks = vec![
         Check {
@@ -313,5 +314,6 @@ pub fn run_all(
         priorities,
         Some(budget_ref),
         check_keys,
+        per_check_limit,
     )
 }

@@ -1,9 +1,10 @@
 // Heuristics for SCIP symbols that look dead but are live via module or export-alias indirection
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::sql;
-use crate::symbols::{extract_leaf_name, is_module_symbol};
+use crate::symbols::{extract_leaf_name, is_module_symbol, is_type_or_interface_symbol};
 
 const EXTERNAL_MENTION: &str = r#"
     SELECT 1 FROM mentions m
@@ -11,6 +12,22 @@ const EXTERNAL_MENTION: &str = r#"
     WHERE m.symbol_id = ? AND m.role != 1 AND c.document_id != ?
     LIMIT 1
 "#;
+
+thread_local! {
+    static NEW_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn test_new_count() -> usize {
+    NEW_COUNT.with(|count| count.get())
+}
+
+#[doc(hidden)]
+#[allow(dead_code)]
+pub fn test_reset_new_count() {
+    NEW_COUNT.with(|count| count.set(0));
+}
 
 pub fn is_export_alias_symbol(symbol: &str) -> bool {
     let tail = symbol.rsplit('/').next().unwrap_or(symbol);
@@ -45,6 +62,34 @@ pub fn export_value_base(symbol: &str) -> Option<String> {
     None
 }
 
+pub fn is_low_signal_dead_file(conn: &rusqlite::Connection, document_id: i64) -> bool {
+    let rows = sql::query_all(
+        conn,
+        r#"
+        SELECT gs.symbol
+        FROM defn_enclosing_ranges der
+        JOIN global_symbols gs ON gs.id = der.symbol_id
+        WHERE der.document_id = ?
+        "#,
+        &[&document_id as &dyn rusqlite::types::ToSql],
+    )
+    .unwrap_or_default();
+    if rows.is_empty() {
+        return false;
+    }
+    for row in rows {
+        let symbol = match row.first().and_then(sql::value_to_string) {
+            Some(v) => v,
+            None => continue,
+        };
+        if is_module_symbol(&symbol) || is_type_or_interface_symbol(&symbol) {
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
 fn def_doc_id_from_symbol(conn: &rusqlite::Connection, symbol: &str) -> Option<i64> {
     let re = regex::Regex::new(r"`([^`]+)`").ok()?;
     let caps = re.captures(symbol)?;
@@ -62,6 +107,7 @@ fn def_doc_id_from_symbol(conn: &rusqlite::Connection, symbol: &str) -> Option<i
         .and_then(|row| row.first().and_then(sql::value_to_i64))
 }
 
+#[derive(Clone)]
 pub struct LiveIndex {
     pub live_module_docs: HashSet<i64>,
     pub live_alias_bases: HashSet<String>,
@@ -70,6 +116,8 @@ pub struct LiveIndex {
 
 impl LiveIndex {
     pub fn new(conn: &rusqlite::Connection) -> Self {
+        NEW_COUNT.with(|count| count.set(count.get() + 1));
+
         let mut index = LiveIndex {
             live_module_docs: HashSet::new(),
             live_alias_bases: HashSet::new(),
@@ -261,4 +309,76 @@ pub fn file_has_scip_importers(
         Ok(paths) => !paths.is_empty(),
         Err(_) => false,
     }
+}
+
+thread_local! {
+    static LIVE_CTX: RefCell<Option<LiveCtx>> = const { RefCell::new(None) };
+}
+
+struct LiveCtx {
+    conn_key: usize,
+    index: LiveIndex,
+    depth: u32,
+}
+
+fn conn_key(conn: &rusqlite::Connection) -> usize {
+    conn as *const rusqlite::Connection as usize
+}
+
+pub struct LiveGuard;
+
+impl LiveGuard {
+    pub fn bind(conn: &rusqlite::Connection) -> Self {
+        let key = conn_key(conn);
+        LIVE_CTX.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            match slot.as_mut() {
+                Some(ctx) if ctx.conn_key == key => {
+                    ctx.depth += 1;
+                }
+                _ => {
+                    *slot = Some(LiveCtx {
+                        conn_key: key,
+                        index: LiveIndex::new(conn),
+                        depth: 1,
+                    });
+                }
+            }
+        });
+        LiveGuard
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        LIVE_CTX.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some(ctx) = slot.as_mut() {
+                ctx.depth -= 1;
+                if ctx.depth == 0 {
+                    *slot = None;
+                }
+            }
+        });
+    }
+}
+
+pub fn bind_live(conn: &rusqlite::Connection) -> LiveGuard {
+    LiveGuard::bind(conn)
+}
+
+pub fn reset_live(guard: LiveGuard) {
+    drop(guard);
+}
+
+pub fn live_for(conn: &rusqlite::Connection) -> LiveIndex {
+    let key = conn_key(conn);
+    LIVE_CTX.with(|cell| {
+        if let Some(ctx) = cell.borrow().as_ref() {
+            if ctx.conn_key == key {
+                return ctx.index.clone();
+            }
+        }
+        LiveIndex::new(conn)
+    })
 }

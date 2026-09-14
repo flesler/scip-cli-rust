@@ -34,6 +34,7 @@ shellexpand = "3.1"
 assert_cmd = "2.0"
 predicates = "3.1"
 cargo-husky = { version = "1.5", features = ["precommit-hook", "user-hooks"] }
+rand = "0.8"
 
 [profile.release]
 lto = true

@@ -67,6 +67,17 @@ pub fn is_module_symbol(s: &str) -> bool {
     s.ends_with('/')
 }
 
+pub fn is_type_or_interface_symbol(symbol_str: &str) -> bool {
+    if symbol_str.ends_with('/') || symbol_str.ends_with("().") {
+        return false;
+    }
+    if symbol_str.contains("#typeLiteral") {
+        return true;
+    }
+    let tail = symbol_str.rsplit('/').next().unwrap_or(symbol_str);
+    tail.contains('#')
+}
+
 pub fn cycle_runtime_edge_sql(column: &str) -> String {
     let c = column;
     format!(

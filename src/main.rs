@@ -169,6 +169,9 @@ enum Commands {
         /// Max result rows total (default: 20)
         #[arg(long, default_value = "20")]
         limit: usize,
+        /// Max rows per check (default: unlimited). --limit remains the global row budget
+        #[arg(long)]
+        per_check_limit: Option<usize>,
         /// Include tests/, *.test.*, *.spec.* paths in project-wide analyze (default: skip)
         #[arg(long)]
         include_tests: bool,
@@ -307,11 +310,20 @@ fn main() -> Result<()> {
             target,
             path,
             limit,
+            per_check_limit,
             include_tests,
             priority,
             check,
         } => {
-            commands::analyze::main(target, path, limit, include_tests, priority, check)?;
+            commands::analyze::main(
+                target,
+                path,
+                limit,
+                per_check_limit,
+                include_tests,
+                priority,
+                check,
+            )?;
         }
         Commands::Reindex {
             path,

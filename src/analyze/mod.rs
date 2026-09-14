@@ -24,7 +24,9 @@ pub fn analyze_project(
     include_tests: bool,
     priorities: Option<&HashSet<Priority>>,
     check_keys: Option<&HashSet<String>>,
+    per_check_limit: Option<usize>,
 ) -> Result<Vec<Section>> {
+    let _live_guard = live::bind_live(db);
     let mut budget = RowBudget::new(limit);
     Ok(project::run_all(
         db,
@@ -34,6 +36,7 @@ pub fn analyze_project(
         priorities,
         Some(&mut budget),
         check_keys,
+        per_check_limit,
     ))
 }
 
@@ -45,9 +48,11 @@ pub fn analyze_target(
     include_tests: bool,
     priorities: Option<&HashSet<Priority>>,
     check_keys: Option<&HashSet<String>>,
+    per_check_limit: Option<usize>,
 ) -> Result<Vec<Section>> {
     use targets::AnalyzeKind;
 
+    let _live_guard = live::bind_live(db);
     let project_root = std::env::current_dir()?;
     let resolved = targets::resolve_analyze_target(db, target, &project_root, path_scope)?;
 
@@ -65,6 +70,7 @@ pub fn analyze_target(
                 priorities,
                 Some(&mut budget),
                 check_keys,
+                per_check_limit,
             ));
 
             let files = targets::list_dir_files(db, scope, include_tests);
@@ -98,6 +104,7 @@ pub fn analyze_target(
                     priorities,
                     Some(&mut budget),
                     check_keys,
+                    per_check_limit,
                 ));
             }
         }
@@ -116,6 +123,7 @@ pub fn analyze_target(
                 priorities,
                 Some(&mut budget),
                 check_keys,
+                per_check_limit,
             ));
 
             if !budget.exhausted() {
@@ -126,6 +134,7 @@ pub fn analyze_target(
                     priorities,
                     Some(&mut budget),
                     check_keys,
+                    per_check_limit,
                 ));
             }
         }
@@ -141,6 +150,7 @@ pub fn analyze_target(
                     priorities,
                     Some(&mut budget),
                     check_keys,
+                    per_check_limit,
                 ));
             }
         }

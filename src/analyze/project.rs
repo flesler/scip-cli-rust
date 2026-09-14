@@ -1,17 +1,18 @@
 // Project-wide analyze checks — SQL only
 
 use crate::analyze::common::{
-    analyze_noise, cycle_path_noise, file_pair_noise, is_generated_analyze_path, is_test_path,
-    short_name, stale_type_noise, Section, SYM_DEF_JOIN,
+    analyze_noise, collect_from_producer, collect_until_limit, cycle_path_noise, file_pair_noise,
+    is_dynamic_loader_path, is_test_path, short_name, stale_type_noise, Section, SYM_DEF_JOIN,
 };
 use crate::analyze::graph::{fetch_file_edges, find_longer_cycles, FILE_EDGES_SQL};
 use crate::analyze::live::{
-    file_has_scip_importers, has_same_file_reference_usage, has_same_file_usage_mention, LiveIndex,
+    file_has_scip_importers, has_same_file_reference_usage, has_same_file_usage_mention,
+    is_low_signal_dead_file, live_for, LiveIndex,
 };
 use crate::analyze::sections::{run_checks, Check, Priority, RowBudget};
 use crate::paths::{path_filter_sql, path_filter_sql_any, path_in_scope};
 use crate::sql;
-use crate::symbols::is_module_symbol;
+use crate::symbols::{cycle_runtime_edge_sql, is_module_symbol};
 
 fn cycle_touches_scope(cycle_line: &str, scope: &str) -> bool {
     use std::sync::LazyLock;
@@ -21,6 +22,36 @@ fn cycle_touches_scope(cycle_line: &str, scope: &str) -> bool {
         let part = part.trim();
         !part.is_empty() && path_in_scope(part, Some(scope))
     })
+}
+
+fn accept_cycle_line(line: &str, include_tests: bool, scope: Option<&str>) -> Option<String> {
+    if cycle_path_noise(line, include_tests) {
+        return None;
+    }
+    if let Some(scope) = scope {
+        if !cycle_touches_scope(line, scope) {
+            return None;
+        }
+    }
+    Some(line.to_string())
+}
+
+fn query_page(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    scope_params: &[String],
+    page_size: usize,
+    offset: usize,
+) -> Vec<Vec<rusqlite::types::Value>> {
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
+    let page_size_i64 = page_size as i64;
+    let offset_i64 = offset as i64;
+    params.push(&page_size_i64);
+    params.push(&offset_i64);
+    sql::query_all(conn, &format!("{} LIMIT ? OFFSET ?", sql), &params).unwrap_or_default()
 }
 
 pub fn bottlenecks(
@@ -64,20 +95,13 @@ pub fn bottlenecks(
         JOIN fan_out fo ON fo.symbol_id = gs.id
         WHERE fi.fan_in >= 1 AND fo.fan_out >= 1{}
         ORDER BY score DESC, fi.fan_in DESC
-        LIMIT ?
         "#,
         SYM_DEF_JOIN, SYM_DEF_JOIN, scope_clause
     );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
-
-    rows.into_iter()
-        .filter_map(|row| {
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
             if row.len() < 6 {
                 return None;
             }
@@ -99,9 +123,8 @@ pub fn bottlenecks(
                 fan_out,
                 path
             ))
-        })
-        .take(limit)
-        .collect()
+        },
+    )
 }
 
 pub fn hotspots(
@@ -124,20 +147,13 @@ pub fn hotspots(
         WHERE m.role != 1{}
         GROUP BY gs.id
         ORDER BY ref_count DESC
-        LIMIT ?
         "#,
         SYM_DEF_JOIN, scope_clause
     );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
-
-    rows.into_iter()
-        .filter_map(|row| {
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
             if row.len() < 4 {
                 return None;
             }
@@ -155,9 +171,8 @@ pub fn hotspots(
                 file_count,
                 path
             ))
-        })
-        .take(limit)
-        .collect()
+        },
+    )
 }
 
 pub fn cycles(
@@ -166,7 +181,6 @@ pub fn cycles(
     include_tests: bool,
     scope: Option<&str>,
 ) -> Vec<String> {
-    let cap = limit * 5;
     let sql_str = format!(
         r#"
         WITH edges AS ({} AND {})
@@ -175,89 +189,115 @@ pub fn cycles(
         JOIN edges e2 ON e1.from_file = e2.to_file AND e1.to_file = e2.from_file
         WHERE e1.from_file < e1.to_file
         ORDER BY 1
-        LIMIT ?
         "#,
         FILE_EDGES_SQL,
-        crate::symbols::cycle_runtime_edge_sql("gs.symbol")
+        cycle_runtime_edge_sql("gs.symbol")
     );
-    let rows = sql::query_all(
-        conn,
-        &sql_str,
-        &[&(cap as i64) as &dyn rusqlite::types::ToSql],
-    )
-    .unwrap_or_default();
-    let mut lines: Vec<String> = rows
-        .into_iter()
-        .filter_map(|row| row.first().and_then(sql::value_to_string))
-        .filter(|line| !cycle_path_noise(line, include_tests))
-        .collect();
-
-    let longer = find_longer_cycles(&fetch_file_edges(conn), 8, cap);
-    for path in longer {
-        if !lines.contains(&path) && !cycle_path_noise(&path, include_tests) {
-            lines.push(path);
-        }
+    let mut lines = collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &[], page_size, offset),
+        |row| {
+            let line = row.first().and_then(sql::value_to_string)?;
+            accept_cycle_line(&line, include_tests, scope)
+        },
+    );
+    if lines.len() >= limit {
+        return lines;
     }
 
-    if let Some(scope) = scope {
-        lines.retain(|line| cycle_touches_scope(line, scope));
-    }
-
-    lines.truncate(limit);
+    let edges = fetch_file_edges(conn);
+    let remaining = limit - lines.len();
+    let longer = collect_from_producer(
+        remaining,
+        |cap| find_longer_cycles(&edges, 8, cap),
+        |path| accept_cycle_line(path, include_tests, scope),
+    );
+    lines.extend(longer);
     lines
 }
 
-fn format_dead_export_rows(
+fn dead_export_sql(scope_clause: &str) -> String {
+    format!(
+        r#"
+        SELECT gs.id, gs.symbol, def_d.relative_path,
+               sym_def.end_line - sym_def.start_line + 1 AS loc,
+               def_d.id
+        FROM global_symbols gs
+        {}
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM mentions m
+            JOIN chunks c ON m.chunk_id = c.id
+            WHERE m.symbol_id = gs.id
+              AND m.role != 1
+              AND c.document_id != def_d.id
+        ){}
+        ORDER BY loc DESC, def_d.relative_path
+        "#,
+        SYM_DEF_JOIN, scope_clause
+    )
+}
+
+fn unreferenced_sql(scope_clause: &str) -> String {
+    format!(
+        r#"
+        SELECT gs.id, gs.symbol, def_d.relative_path,
+               sym_def.end_line - sym_def.start_line + 1 AS loc,
+               def_d.id
+        FROM global_symbols gs
+        {}
+        WHERE NOT EXISTS (
+            SELECT 1 FROM mentions m
+            WHERE m.symbol_id = gs.id AND m.role = 0
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM mentions m
+            JOIN chunks c ON m.chunk_id = c.id
+            WHERE m.symbol_id = gs.id AND m.role != 1 AND c.document_id != def_d.id
+        ){}
+        ORDER BY loc DESC, def_d.relative_path
+        "#,
+        SYM_DEF_JOIN, scope_clause
+    )
+}
+
+fn collect_dead_export_rows(
     conn: &rusqlite::Connection,
-    rows: Vec<Vec<rusqlite::types::Value>>,
+    sql: &str,
+    scope_params: &[String],
     live: &LiveIndex,
     include_tests: bool,
     limit: usize,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    for row in rows {
-        if row.len() < 5 {
-            continue;
-        }
-        let symbol_id = match sql::value_to_i64(&row[0]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let symbol = match sql::value_to_string(&row[1]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let path = match sql::value_to_string(&row[2]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let loc = match sql::value_to_i64(&row[3]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let def_doc_id = match sql::value_to_i64(&row[4]) {
-            Some(v) => v,
-            None => continue,
-        };
+    let scope_params = scope_params.to_vec();
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, sql, &scope_params, page_size, offset),
+        |row| {
+            if row.len() < 5 {
+                return None;
+            }
+            let symbol_id = sql::value_to_i64(&row[0])?;
+            let symbol = sql::value_to_string(&row[1])?;
+            let path = sql::value_to_string(&row[2])?;
+            let loc = sql::value_to_i64(&row[3])?;
+            let def_doc_id = sql::value_to_i64(&row[4])?;
 
-        if analyze_noise(&path, &symbol, include_tests) {
-            continue;
-        }
-        if has_same_file_reference_usage(conn, symbol_id, def_doc_id) {
-            continue;
-        }
-        if has_same_file_usage_mention(conn, symbol_id, def_doc_id) {
-            continue;
-        }
-        if live.dead_export_noise(&symbol, def_doc_id) {
-            continue;
-        }
-        lines.push(format!("{}  loc={}  ({})", short_name(&symbol), loc, path));
-        if lines.len() >= limit {
-            break;
-        }
-    }
-    lines
+            if analyze_noise(&path, &symbol, include_tests) {
+                return None;
+            }
+            if has_same_file_reference_usage(conn, symbol_id, def_doc_id) {
+                return None;
+            }
+            if has_same_file_usage_mention(conn, symbol_id, def_doc_id) {
+                return None;
+            }
+            if live.dead_export_noise(&symbol, def_doc_id) {
+                return None;
+            }
+            Some(format!("{}  loc={}  ({})", short_name(&symbol), loc, path))
+        },
+    )
 }
 
 pub fn stale_types(
@@ -282,68 +322,43 @@ pub fn stale_types(
         GROUP BY gs.id
         HAVING consumers = 0
         ORDER BY consumers ASC, def_d.relative_path
-        LIMIT ?
         "#,
         SYM_DEF_JOIN, scope_clause
     );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
+    let live = live_for(conn);
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
+            if row.len() < 5 {
+                return None;
+            }
+            let sym_id = sql::value_to_i64(&row[0])?;
+            let symbol = sql::value_to_string(&row[1])?;
+            let path = sql::value_to_string(&row[2])?;
+            let def_doc_id = sql::value_to_i64(&row[3])?;
+            let consumers = sql::value_to_i64(&row[4])?;
 
-    let live = LiveIndex::new(conn);
-    let mut lines = Vec::new();
-    for row in rows {
-        if row.len() < 5 {
-            continue;
-        }
-        let sym_id = match sql::value_to_i64(&row[0]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let symbol = match sql::value_to_string(&row[1]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let path = match sql::value_to_string(&row[2]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let def_doc_id = match sql::value_to_i64(&row[3]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let consumers = match sql::value_to_i64(&row[4]) {
-            Some(v) => v,
-            None => continue,
-        };
-
-        if analyze_noise(&path, &symbol, include_tests) {
-            continue;
-        }
-        if stale_type_noise(&path, &symbol, consumers) {
-            continue;
-        }
-        if consumers == 0 && has_same_file_reference_usage(conn, sym_id, def_doc_id) {
-            continue;
-        }
-        if live.stale_type_live_noise(&symbol, def_doc_id) {
-            continue;
-        }
-        lines.push(format!(
-            "{}  consumers={}  ({})",
-            short_name(&symbol),
-            consumers,
-            path
-        ));
-        if lines.len() >= limit {
-            break;
-        }
-    }
-    lines
+            if analyze_noise(&path, &symbol, include_tests) {
+                return None;
+            }
+            if stale_type_noise(&path, &symbol, consumers) {
+                return None;
+            }
+            if consumers == 0 && has_same_file_reference_usage(conn, sym_id, def_doc_id) {
+                return None;
+            }
+            if live.stale_type_live_noise(&symbol, def_doc_id) {
+                return None;
+            }
+            Some(format!(
+                "{}  consumers={}  ({})",
+                short_name(&symbol),
+                consumers,
+                path
+            ))
+        },
+    )
 }
 
 pub fn unreferenced_symbols(
@@ -353,35 +368,14 @@ pub fn unreferenced_symbols(
     scope: Option<&str>,
 ) -> Vec<String> {
     let (scope_clause, scope_params) = path_filter_sql(conn, scope, "def_d").unwrap();
-    let sql_str = format!(
-        r#"
-        SELECT gs.id, gs.symbol, def_d.relative_path,
-               sym_def.end_line - sym_def.start_line + 1 AS loc,
-               def_d.id
-        FROM global_symbols gs
-        {}
-        WHERE NOT EXISTS (
-            SELECT 1 FROM mentions m
-            WHERE m.symbol_id = gs.id AND m.role = 0
-        )
-        AND NOT EXISTS (
-            SELECT 1 FROM mentions m
-            JOIN chunks c ON m.chunk_id = c.id
-            WHERE m.symbol_id = gs.id AND m.role != 1 AND c.document_id != def_d.id
-        ){}
-        ORDER BY loc DESC, def_d.relative_path
-        LIMIT ?
-        "#,
-        SYM_DEF_JOIN, scope_clause
-    );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
-    format_dead_export_rows(conn, rows, &LiveIndex::new(conn), include_tests, limit)
+    collect_dead_export_rows(
+        conn,
+        &unreferenced_sql(&scope_clause),
+        &scope_params,
+        &live_for(conn),
+        include_tests,
+        limit,
+    )
 }
 
 pub fn same_file_only(
@@ -391,7 +385,7 @@ pub fn same_file_only(
     scope: Option<&str>,
 ) -> Vec<String> {
     let (scope_clause, scope_params) = path_filter_sql(conn, scope, "def_d").unwrap();
-    let live = LiveIndex::new(conn);
+    let live = live_for(conn);
     let sql_str = format!(
         r#"
         SELECT gs.symbol, def_d.relative_path,
@@ -410,55 +404,33 @@ pub fn same_file_only(
             WHERE m.symbol_id = gs.id AND m.role = 0 AND c.document_id != def_d.id
         ){}
         ORDER BY loc DESC, def_d.relative_path
-        LIMIT ?
         "#,
         SYM_DEF_JOIN, scope_clause
     );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
+            if row.len() < 4 {
+                return None;
+            }
+            let symbol = sql::value_to_string(&row[0])?;
+            let path = sql::value_to_string(&row[1])?;
+            let loc = sql::value_to_i64(&row[2])?;
+            let def_doc_id = sql::value_to_i64(&row[3])?;
 
-    let mut lines = Vec::new();
-    for row in rows {
-        if row.len() < 4 {
-            continue;
-        }
-        let symbol = match sql::value_to_string(&row[0]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let path = match sql::value_to_string(&row[1]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let loc = match sql::value_to_i64(&row[2]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let def_doc_id = match sql::value_to_i64(&row[3]) {
-            Some(v) => v,
-            None => continue,
-        };
-
-        if analyze_noise(&path, &symbol, include_tests) {
-            continue;
-        }
-        if live.same_file_export_noise(&symbol, Some(def_doc_id)) {
-            continue;
-        }
-        if !file_has_scip_importers(conn, &path, &live, def_doc_id) {
-            continue;
-        }
-        lines.push(format!("{}  loc={}  ({})", short_name(&symbol), loc, path));
-        if lines.len() >= limit {
-            break;
-        }
-    }
-    lines
+            if analyze_noise(&path, &symbol, include_tests) {
+                return None;
+            }
+            if live.same_file_export_noise(&symbol, Some(def_doc_id)) {
+                return None;
+            }
+            if !file_has_scip_importers(conn, &path, &live, def_doc_id) {
+                return None;
+            }
+            Some(format!("{}  loc={}  ({})", short_name(&symbol), loc, path))
+        },
+    )
 }
 
 pub fn symbols_test_only_consumers(
@@ -489,52 +461,39 @@ pub fn symbols_test_only_consumers(
         GROUP BY gs.id
         HAVING COUNT(DISTINCT ref_d.id) > 0
         ORDER BY def_d.relative_path, gs.symbol
-        LIMIT ?
         "#,
         SYM_DEF_JOIN, scope_clause
     );
-    let limit_val = (limit * 10) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
+            if row.len() < 3 {
+                return None;
+            }
+            let symbol = sql::value_to_string(&row[0])?;
+            let path = sql::value_to_string(&row[1])?;
+            let consumer_paths = sql::value_to_string(&row[2]).unwrap_or_default();
 
-    let mut lines = Vec::new();
-    for row in rows {
-        if row.len() < 3 {
-            continue;
-        }
-        let symbol = match sql::value_to_string(&row[0]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let path = match sql::value_to_string(&row[1]) {
-            Some(v) => v,
-            None => continue,
-        };
-        let consumer_paths = sql::value_to_string(&row[2]).unwrap_or_default();
-
-        if analyze_noise(&path, &symbol, include_tests) {
-            continue;
-        }
-        let paths: Vec<&str> = consumer_paths
-            .split(',')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !paths.is_empty() && paths.iter().all(|p| is_test_path(p)) {
-            lines.push(format!(
-                "{}  test_consumers={}  ({})",
-                short_name(&symbol),
-                paths.len(),
-                path
-            ));
-        }
-    }
-    lines.truncate(limit);
-    lines
+            if analyze_noise(&path, &symbol, include_tests) {
+                return None;
+            }
+            let paths: Vec<&str> = consumer_paths
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !paths.is_empty() && paths.iter().all(|p| is_test_path(p)) {
+                return Some(format!(
+                    "{}  test_consumers={}  ({})",
+                    short_name(&symbol),
+                    paths.len(),
+                    path
+                ));
+            }
+            None
+        },
+    )
 }
 
 pub fn dead_files(
@@ -546,7 +505,7 @@ pub fn dead_files(
     let (scope_clause, scope_params) = path_filter_sql(conn, scope, "d").unwrap();
     let sql_str = format!(
         r#"
-        SELECT d.relative_path
+        SELECT d.relative_path, d.id
         FROM documents d
         WHERE NOT EXISTS (
             SELECT 1
@@ -556,35 +515,30 @@ pub fn dead_files(
             WHERE der.document_id = d.id AND c.document_id != d.id
         ){}
         ORDER BY d.relative_path
-        LIMIT ?
         "#,
         scope_clause
     );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
-
-    let mut lines = Vec::new();
-    for row in rows {
-        let path = match row.first().and_then(sql::value_to_string) {
-            Some(v) => v,
-            None => continue,
-        };
-        if !include_tests && is_test_path(&path) {
-            continue;
-        }
-        if is_generated_analyze_path(&path) {
-            continue;
-        }
-        lines.push(path);
-        if lines.len() >= limit {
-            break;
-        }
-    }
+    let lines = collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
+            if row.len() < 2 {
+                return None;
+            }
+            let path = sql::value_to_string(&row[0])?;
+            let doc_id = sql::value_to_i64(&row[1])?;
+            if !include_tests && is_test_path(&path) {
+                return None;
+            }
+            if is_dynamic_loader_path(&path) {
+                return None;
+            }
+            if is_low_signal_dead_file(conn, doc_id) {
+                return None;
+            }
+            Some(path)
+        },
+    );
     if lines.is_empty() {
         vec!["(none)".to_string()]
     } else {
@@ -599,34 +553,14 @@ pub fn dead_exports(
     scope: Option<&str>,
 ) -> Vec<String> {
     let (scope_clause, scope_params) = path_filter_sql(conn, scope, "def_d").unwrap();
-    let sql_str = format!(
-        r#"
-        SELECT gs.id, gs.symbol, def_d.relative_path,
-               sym_def.end_line - sym_def.start_line + 1 AS loc,
-               def_d.id
-        FROM global_symbols gs
-        {}
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM mentions m
-            JOIN chunks c ON m.chunk_id = c.id
-            WHERE m.symbol_id = gs.id
-              AND m.role != 1
-              AND c.document_id != def_d.id
-        ){}
-        ORDER BY loc DESC, def_d.relative_path
-        LIMIT ?
-        "#,
-        SYM_DEF_JOIN, scope_clause
-    );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
-    format_dead_export_rows(conn, rows, &LiveIndex::new(conn), include_tests, limit)
+    collect_dead_export_rows(
+        conn,
+        &dead_export_sql(&scope_clause),
+        &scope_params,
+        &live_for(conn),
+        include_tests,
+        limit,
+    )
 }
 
 pub fn top_coupling(
@@ -650,20 +584,13 @@ pub fn top_coupling(
         WHERE m.role != 1 AND def_d.id != ref_d.id{}
         GROUP BY def_d.id, ref_d.id
         ORDER BY shared DESC
-        LIMIT ?
         "#,
         SYM_DEF_JOIN, scope_clause
     );
-    let limit_val = (limit * 5) as i64;
-    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
-        .iter()
-        .map(|s| s as &dyn rusqlite::types::ToSql)
-        .collect();
-    params.push(&limit_val as &dyn rusqlite::types::ToSql);
-    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
-
-    rows.into_iter()
-        .filter_map(|row| {
+    collect_until_limit(
+        limit,
+        |page_size, offset| query_page(conn, &sql_str, &scope_params, page_size, offset),
+        |row| {
             if row.len() < 3 {
                 return None;
             }
@@ -674,9 +601,8 @@ pub fn top_coupling(
                 return None;
             }
             Some(format!("{}  <->  {}  shared={}", file1, file2, shared))
-        })
-        .take(limit)
-        .collect()
+        },
+    )
 }
 
 fn scope_suffix(scope: Option<&str>) -> String {
@@ -691,6 +617,7 @@ pub fn run_all(
     priorities: Option<&std::collections::HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
     check_keys: Option<&std::collections::HashSet<String>>,
+    per_check_limit: Option<usize>,
 ) -> Vec<Section> {
     let suffix = scope_suffix(scope);
     let include = include_tests;
@@ -782,5 +709,6 @@ pub fn run_all(
         priorities,
         Some(budget_ref),
         check_keys,
+        per_check_limit,
     )
 }

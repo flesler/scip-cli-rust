@@ -1,7 +1,7 @@
 // Per-file analyze checks — SQL only
 
-use crate::analyze::common::{analyze_noise, short_name, SYM_DEF_JOIN};
-use crate::analyze::live::{file_has_scip_importers, has_same_file_reference_usage, LiveIndex};
+use crate::analyze::common::{analyze_noise, collect_until_limit, short_name, SYM_DEF_JOIN};
+use crate::analyze::live::{file_has_scip_importers, has_same_file_reference_usage, live_for};
 use crate::analyze::sections::{preface_for, Check, Priority, RowBudget};
 use crate::sql;
 
@@ -144,10 +144,8 @@ pub fn unreferenced_in_file(
     relative_path: &str,
     limit: usize,
 ) -> Vec<String> {
-    let live = LiveIndex::new(conn);
-    let rows = sql::query_all(
-        conn,
-        r#"
+    let live = live_for(conn);
+    let sql_str = r#"
         SELECT gs.symbol, der.start_line, der.end_line, def_d.id
         FROM global_symbols gs
         JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
@@ -163,17 +161,23 @@ pub fn unreferenced_in_file(
               WHERE m.symbol_id = gs.id AND m.role != 1 AND c.document_id != def_d.id
           )
         ORDER BY der.start_line
-        LIMIT ?
-        "#,
-        &[
-            &relative_path as &dyn rusqlite::types::ToSql,
-            &(limit as i64) as &dyn rusqlite::types::ToSql,
-        ],
-    )
-    .unwrap_or_default();
-
-    rows.into_iter()
-        .filter_map(|row| {
+    "#;
+    let path = relative_path.to_string();
+    collect_until_limit(
+        limit,
+        |page_size, offset| {
+            sql::query_all(
+                conn,
+                &format!("{} LIMIT ? OFFSET ?", sql_str),
+                &[
+                    &path as &dyn rusqlite::types::ToSql,
+                    &(page_size as i64) as &dyn rusqlite::types::ToSql,
+                    &(offset as i64) as &dyn rusqlite::types::ToSql,
+                ],
+            )
+            .unwrap_or_default()
+        },
+        |row| {
             if row.len() < 4 {
                 return None;
             }
@@ -194,8 +198,8 @@ pub fn unreferenced_in_file(
                 start + 1,
                 end + 1
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 pub fn same_file_only_in_file(
@@ -203,10 +207,8 @@ pub fn same_file_only_in_file(
     relative_path: &str,
     limit: usize,
 ) -> Vec<String> {
-    let live = LiveIndex::new(conn);
-    let rows = sql::query_all(
-        conn,
-        r#"
+    let live = live_for(conn);
+    let sql_str = r#"
         SELECT gs.symbol, der.start_line, der.end_line, def_d.id
         FROM global_symbols gs
         JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
@@ -223,17 +225,23 @@ pub fn same_file_only_in_file(
               WHERE m.symbol_id = gs.id AND m.role = 0 AND c.document_id != def_d.id
           )
         ORDER BY der.start_line
-        LIMIT ?
-        "#,
-        &[
-            &relative_path as &dyn rusqlite::types::ToSql,
-            &(limit as i64) as &dyn rusqlite::types::ToSql,
-        ],
-    )
-    .unwrap_or_default();
-
-    rows.into_iter()
-        .filter_map(|row| {
+    "#;
+    let path = relative_path.to_string();
+    collect_until_limit(
+        limit,
+        |page_size, offset| {
+            sql::query_all(
+                conn,
+                &format!("{} LIMIT ? OFFSET ?", sql_str),
+                &[
+                    &path as &dyn rusqlite::types::ToSql,
+                    &(page_size as i64) as &dyn rusqlite::types::ToSql,
+                    &(offset as i64) as &dyn rusqlite::types::ToSql,
+                ],
+            )
+            .unwrap_or_default()
+        },
+        |row| {
             if row.len() < 4 {
                 return None;
             }
@@ -257,15 +265,13 @@ pub fn same_file_only_in_file(
                 start + 1,
                 end + 1
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 pub fn dead_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usize) -> Vec<String> {
-    let live = LiveIndex::new(conn);
-    let rows = sql::query_all(
-        conn,
-        r#"
+    let live = live_for(conn);
+    let sql_str = r#"
         SELECT gs.id, gs.symbol, der.start_line, der.end_line, def_d.id
         FROM global_symbols gs
         JOIN defn_enclosing_ranges der ON gs.id = der.symbol_id
@@ -280,17 +286,23 @@ pub fn dead_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usi
                 AND c.document_id != def_d.id
           )
         ORDER BY der.start_line
-        LIMIT ?
-        "#,
-        &[
-            &relative_path as &dyn rusqlite::types::ToSql,
-            &(limit as i64) as &dyn rusqlite::types::ToSql,
-        ],
-    )
-    .unwrap_or_default();
-
-    rows.into_iter()
-        .filter_map(|row| {
+    "#;
+    let path = relative_path.to_string();
+    collect_until_limit(
+        limit,
+        |page_size, offset| {
+            sql::query_all(
+                conn,
+                &format!("{} LIMIT ? OFFSET ?", sql_str),
+                &[
+                    &path as &dyn rusqlite::types::ToSql,
+                    &(page_size as i64) as &dyn rusqlite::types::ToSql,
+                    &(offset as i64) as &dyn rusqlite::types::ToSql,
+                ],
+            )
+            .unwrap_or_default()
+        },
+        |row| {
             if row.len() < 5 {
                 return None;
             }
@@ -315,8 +327,8 @@ pub fn dead_in_file(conn: &rusqlite::Connection, relative_path: &str, limit: usi
                 start + 1,
                 end + 1
             ))
-        })
-        .collect()
+        },
+    )
 }
 
 pub fn imports_summary(
@@ -556,6 +568,7 @@ pub fn run_all(
     priorities: Option<&std::collections::HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
     check_keys: Option<&std::collections::HashSet<String>>,
+    per_check_limit: Option<usize>,
 ) -> Vec<crate::analyze::common::Section> {
     let title = format!("({})", relative_path);
     let path = relative_path.to_string();
@@ -568,7 +581,7 @@ pub fn run_all(
                 let path = path.clone();
                 move |c, l| unreferenced_in_file(c, &path, l)
             }),
-            false_positive_preface: preface_for("unreferenced_in_file").map(|s| s.to_string()),
+            false_positive_preface: preface_for("unreferenced_in_file"),
         },
         Check {
             key: "dead_in_file".to_string(),
@@ -578,7 +591,7 @@ pub fn run_all(
                 let path = path.clone();
                 move |c, l| dead_in_file(c, &path, l)
             }),
-            false_positive_preface: preface_for("dead_in_file").map(|s| s.to_string()),
+            false_positive_preface: preface_for("dead_in_file"),
         },
         Check {
             key: "unused_imports".to_string(),
@@ -588,7 +601,7 @@ pub fn run_all(
                 let path = path.clone();
                 move |c, l| unused_imports(c, &path, l)
             }),
-            false_positive_preface: preface_for("unused_imports").map(|s| s.to_string()),
+            false_positive_preface: preface_for("unused_imports"),
         },
         Check {
             key: "same_file_only".to_string(),
@@ -598,7 +611,7 @@ pub fn run_all(
                 let path = path.clone();
                 move |c, l| same_file_only_in_file(c, &path, l)
             }),
-            false_positive_preface: preface_for("same_file_only").map(|s| s.to_string()),
+            false_positive_preface: preface_for("same_file_only"),
         },
         Check {
             key: "change_surface".to_string(),
@@ -663,5 +676,6 @@ pub fn run_all(
         priorities,
         Some(budget_ref),
         check_keys,
+        per_check_limit,
     )
 }

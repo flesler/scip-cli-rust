@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use crate::analyze::live::{bind_live, reset_live};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Priority {
     High,
@@ -124,51 +126,68 @@ impl Check<'_> {
     }
 }
 
+const RG_STEM: &str =
+    "Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)";
+
 pub const FALSE_POSITIVE_PREFACES: &[(&str, &str)] = &[
     (
         "dead_exports",
-        "SCIP may miss dynamic loading (loadFiles, GraphQL), default-export object members, and some export const arrows — verify with rdeps/rg before deleting.",
+        "Warn: SCIP misses require()/default exports; empty rdeps is not unused.",
     ),
     (
         "dead_files",
-        "Empty rdeps in the index. SCIP often records export const / arrow files as module-only, so named imports (routes, barrels) may not count; same for dynamic require. Confirm with rg.",
+        "Warn: SCIP often has no import edge (named import, barrel, require).",
     ),
     (
         "unreferenced",
-        "No mentions in the index — may still run via dynamic import, side-effect registration, or a call SCIP did not record.",
+        "Warn: no index mentions — may still be called dynamically.",
     ),
     (
         "same_file_only",
-        "Referenced only in the defining file — often handlers or private helpers, or an external call SCIP missed; not necessarily a dead export.",
+        "Warn: in-file only in SCIP — callers may be unindexed.",
     ),
     (
         "stale_types",
-        "No cross-file refs in the index — may still be used in-file, as a type-only import SCIP dropped, or as a structural shape.",
+        "Warn: type-only imports are often dropped by SCIP.",
     ),
-    ("cycles", "Remaining cycles may be barrel re-exports; confirm before refactoring."),
+    (
+        "cycles",
+        "Warn: remaining cycles may be barrel re-exports. Confirm the listed files before refactoring.",
+    ),
     (
         "dead_in_file",
-        "SCIP may miss dynamic loading, default-export indirection, and some export const arrows — verify with rdeps/rg before deleting.",
+        "Warn: SCIP may miss dynamic loading and export const arrows.",
     ),
     (
         "unreferenced_in_file",
-        "No mentions in the index — may still be used in-file via handlers or dynamic registration.",
+        "Warn: no index mentions — may still be registered dynamically.",
     ),
     (
         "unused_imports",
-        "Import may still be a type-only use or a name SCIP did not bind — confirm before removing.",
+        "Warn: may still be a type-only use SCIP did not bind.",
     ),
     (
         "test_only",
-        "Index may miss same-file production calls, so this can look test-only when it is not.",
+        "Warn: index may miss production calls, so this can look test-only.",
     ),
 ];
 
-pub fn preface_for(key: &str) -> Option<&'static str> {
+pub const TRUNCATION_LINE: &str = "… truncated (raise --limit or --per-check-limit)";
+
+const REDUNDANT_IF_COVERED: &[(&str, &[&str])] =
+    &[("unreferenced", &["dead_exports", "dead_in_file"])];
+
+pub fn preface_for(key: &str) -> Option<String> {
     FALSE_POSITIVE_PREFACES
         .iter()
         .find(|(k, _)| *k == key)
-        .map(|(_, v)| *v)
+        .map(|(_, body)| {
+            if key == "cycles" || key == "test_only" {
+                body.to_string()
+            } else {
+                format!("{} {}", body, RG_STEM)
+            }
+        })
 }
 
 pub struct RowBudget {
@@ -185,6 +204,13 @@ impl RowBudget {
     }
 }
 
+pub fn check_row_cap(remaining: usize, per_check_limit: Option<usize>) -> usize {
+    match per_check_limit {
+        Some(cap) => remaining.min(cap),
+        None => remaining,
+    }
+}
+
 pub fn run_checks<'a>(
     checks: Vec<Check<'a>>,
     conn: &rusqlite::Connection,
@@ -192,6 +218,7 @@ pub fn run_checks<'a>(
     priorities: Option<&HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
     check_keys: Option<&HashSet<String>>,
+    per_check_limit: Option<usize>,
 ) -> Vec<crate::analyze::common::Section> {
     let mut selected: Vec<&Check> = checks
         .iter()
@@ -204,26 +231,67 @@ pub fn run_checks<'a>(
         a_order.cmp(&b_order).then_with(|| a.key.cmp(&b.key))
     });
 
+    let keys: HashSet<&str> = selected.iter().map(|c| c.key.as_str()).collect();
+    let skip: HashSet<&str> = REDUNDANT_IF_COVERED
+        .iter()
+        .filter_map(|(redundant, covers)| {
+            if keys.contains(redundant) && covers.iter().any(|cover| keys.contains(cover)) {
+                Some(*redundant)
+            } else {
+                None
+            }
+        })
+        .collect();
+    if !skip.is_empty() {
+        selected.retain(|check| !skip.contains(check.key.as_str()));
+    }
+
     let mut budget_owned = budget.as_ref().map(|b| b.remaining).unwrap_or(limit);
     let mut sections = Vec::new();
+    let mut remaining_after = selected.clone();
+    let mut broke_early = false;
+    let live_guard = bind_live(conn);
 
-    for check in selected {
+    for (index, check) in selected.iter().enumerate() {
         if budget_owned == 0 {
+            remaining_after = selected[index..].to_vec();
+            broke_early = true;
             break;
         }
-        let mut lines = (check.run)(conn, budget_owned);
-        if lines != vec!["(none)"] {
-            lines.truncate(budget_owned);
+        let cap = check_row_cap(budget_owned, per_check_limit);
+        let raw = (check.run)(conn, cap + 1);
+        let lines = if raw.is_empty() || raw == vec!["(none)"] {
+            raw
+        } else {
+            let truncated = raw.len() > cap;
+            let mut lines = raw;
+            lines.truncate(cap);
             budget_owned = budget_owned.saturating_sub(lines.len());
-        }
+            if truncated {
+                lines.push(TRUNCATION_LINE.to_string());
+            }
+            lines
+        };
         let preface = check
             .false_positive_preface
-            .as_deref()
+            .clone()
             .or_else(|| preface_for(&check.key));
         sections.push(crate::analyze::common::section(
             &check.labeled_title(),
             lines,
-            preface,
+            preface.as_deref(),
+        ));
+    }
+
+    if !broke_early {
+        remaining_after = Vec::new();
+    }
+
+    if !remaining_after.is_empty() && budget_owned == 0 {
+        sections.push(crate::analyze::common::section(
+            "[note] Output truncated",
+            vec!["global --limit reached; later checks skipped (raise --limit)".to_string()],
+            None,
         ));
     }
 
@@ -231,5 +299,6 @@ pub fn run_checks<'a>(
         b.remaining = budget_owned;
     }
 
+    reset_live(live_guard);
     sections
 }

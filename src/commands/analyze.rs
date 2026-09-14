@@ -6,6 +6,7 @@ pub fn main(
     target: Option<String>,
     path: Option<String>,
     limit: usize,
+    per_check_limit: Option<usize>,
     include_tests: bool,
     priority: Option<String>,
     check: Vec<String>,
@@ -44,6 +45,7 @@ pub fn main(
             include_tests,
             priorities.as_ref(),
             check_keys.as_ref(),
+            per_check_limit,
         )?
     } else {
         analyze::analyze_project(
@@ -53,6 +55,7 @@ pub fn main(
             include_tests,
             priorities.as_ref(),
             check_keys.as_ref(),
+            per_check_limit,
         )?
     };
 
