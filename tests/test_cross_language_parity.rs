@@ -26,12 +26,16 @@ mod fixture {
     pub const MUTATION_AGGREGATE_FILE: &str = "src/models/MutationAggregate.ts";
     pub const TYPE_ERROR_CODE: &str = "ErrorCode";
     pub const FIELD_ERROR_CODE: &str = "errorCode";
+    pub const FN_FIXTURE_ONLY_HELPER: &str = "fixtureOnlyHelper";
+    pub const EXCLUDE_GLOBS: &[&str] = &["**/__tests__/**", "**/*.spec.ts", "**/*.test.ts"];
 }
 
 static RUST_BIN: OnceLock<PathBuf> = OnceLock::new();
 static SOURCE_FIXTURE: OnceLock<PathBuf> = OnceLock::new();
 static PY_SESSION: OnceLock<Option<Session>> = OnceLock::new();
 static RUST_SESSION: OnceLock<Option<Session>> = OnceLock::new();
+static EXCLUDE_PY_SESSION: OnceLock<Option<Session>> = OnceLock::new();
+static EXCLUDE_RUST_SESSION: OnceLock<Option<Session>> = OnceLock::new();
 static INDEX_SKIP: OnceLock<Option<String>> = OnceLock::new();
 
 struct Session {
@@ -106,6 +110,32 @@ fn init_globals() {
         }
     };
 
+    if py_err.is_none() {
+        let exclude_py = match build_exclude_session("exclude-py", &PathBuf::from("scip-cli")) {
+            Ok(session) => Some(session),
+            Err(err) => {
+                eprintln!("WARN: python exclude reindex failed: {err}");
+                None
+            }
+        };
+        let _ = EXCLUDE_PY_SESSION.set(exclude_py);
+    } else {
+        let _ = EXCLUDE_PY_SESSION.set(None);
+    }
+
+    if rust_err.is_none() {
+        let exclude_rust = match build_exclude_session("exclude-rust", rust_bin()) {
+            Ok(session) => Some(session),
+            Err(err) => {
+                eprintln!("WARN: rust exclude reindex failed: {err}");
+                None
+            }
+        };
+        let _ = EXCLUDE_RUST_SESSION.set(exclude_rust);
+    } else {
+        let _ = EXCLUDE_RUST_SESSION.set(None);
+    }
+
     let skip = match (py_err, rust_err) {
         (Some(py), _) => Some(py),
         (None, Some(rs)) if PY_SESSION.get().and_then(|s| s.as_ref()).is_none() => Some(rs),
@@ -142,6 +172,20 @@ fn rust_session() -> Option<&'static Session> {
         init_globals();
     }
     RUST_SESSION.get().and_then(|s| s.as_ref())
+}
+
+fn exclude_py_session() -> Option<&'static Session> {
+    if EXCLUDE_PY_SESSION.get().is_none() {
+        init_globals();
+    }
+    EXCLUDE_PY_SESSION.get().and_then(|s| s.as_ref())
+}
+
+fn exclude_rust_session() -> Option<&'static Session> {
+    if EXCLUDE_RUST_SESSION.get().is_none() {
+        init_globals();
+    }
+    EXCLUDE_RUST_SESSION.get().and_then(|s| s.as_ref())
 }
 
 fn index_skip_reason() -> Option<&'static str> {
@@ -183,6 +227,41 @@ fn build_session(label: &str, indexer: &Path) -> Result<Session, String> {
     if !output.status.success() {
         return Err(format!(
             "{label} reindex failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    Ok(Session {
+        fixture_dir,
+        home_dir,
+        _guard: guard,
+    })
+}
+
+fn build_exclude_session(label: &str, indexer: &Path) -> Result<Session, String> {
+    use fixture::EXCLUDE_GLOBS;
+
+    let guard = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let fixture_dir = guard.path().join(format!("{label}-fixture"));
+    let home_dir = guard.path().join(format!("{label}-home"));
+    fs::create_dir_all(&home_dir).map_err(|e| e.to_string())?;
+    copy_dir(source_fixture(), &fixture_dir).map_err(|e| e.to_string())?;
+
+    let mut cmd = Command::new(indexer);
+    cmd.arg("reindex")
+        .current_dir(&fixture_dir)
+        .env("HOME", &home_dir);
+    for glob in EXCLUDE_GLOBS {
+        cmd.arg("--exclude").arg(glob);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("{label} exclude reindex spawn failed: {e}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "{label} exclude reindex failed: {}",
             String::from_utf8_lossy(&output.stderr)
         ));
     }
@@ -469,6 +548,46 @@ fn require_rust_session() -> Option<&'static Session> {
     rust_session()
 }
 
+fn require_exclude_py_session() -> Option<&'static Session> {
+    if let Some(reason) = index_skip_reason() {
+        eprintln!("SKIP: {reason}");
+        return None;
+    }
+    if exclude_py_session().is_none() {
+        eprintln!("SKIP: python-indexed exclude fixture unavailable");
+        return None;
+    }
+    exclude_py_session()
+}
+
+fn require_exclude_rust_session() -> Option<&'static Session> {
+    if let Some(reason) = index_skip_reason() {
+        eprintln!("SKIP: {reason}");
+        return None;
+    }
+    if exclude_rust_session().is_none() {
+        eprintln!("SKIP: rust-indexed exclude fixture unavailable");
+        return None;
+    }
+    exclude_rust_session()
+}
+
+fn compare_excluded_symbol_missing(session: &Session) {
+    use fixture::FN_FIXTURE_ONLY_HELPER;
+
+    let args = &["search", FN_FIXTURE_ONLY_HELPER, "--limit", "5"];
+    let py = run(Path::new("scip-cli"), args, session);
+    let rs = run(rust_bin(), args, session);
+    assert!(
+        py.code != 0 && rs.code != 0,
+        "excluded symbol search: expected non-zero (py={}, rs={}) py_stderr={} rs_stderr={}",
+        py.code,
+        rs.code,
+        py.stderr,
+        rs.stderr
+    );
+}
+
 #[test]
 fn test_version() {
     init_globals();
@@ -703,4 +822,53 @@ fn test_analyze_rejects_path_scope() {
         .nonzero(),
         session,
     );
+}
+
+#[test]
+fn test_analyze_unknown_check_exit() {
+    let Some(session) = require_py_session() else {
+        return;
+    };
+    compare(
+        &Case::new(
+            "analyze_unknown_check",
+            vec!["analyze", "--check", "not_a_check"],
+        )
+        .nonzero(),
+        session,
+    );
+}
+
+#[test]
+fn test_reindex_exclude_globs_python_indexed() {
+    use fixture::HELPER_FILE;
+
+    let Some(session) = require_exclude_py_session() else {
+        return;
+    };
+    compare(
+        &Case::new(
+            "symbols_after_exclude",
+            vec!["symbols", HELPER_FILE, "--limit", "10"],
+        ),
+        session,
+    );
+    compare_excluded_symbol_missing(session);
+}
+
+#[test]
+fn test_reindex_exclude_globs_rust_indexed() {
+    use fixture::HELPER_FILE;
+
+    let Some(session) = require_exclude_rust_session() else {
+        return;
+    };
+    compare(
+        &Case::new(
+            "symbols_after_exclude",
+            vec!["symbols", HELPER_FILE, "--limit", "10"],
+        ),
+        session,
+    );
+    compare_excluded_symbol_missing(session);
 }

@@ -4,7 +4,7 @@
 
 Rust implementation of [scip-cli](https://github.com/flesler/scip-cli) — fast code intelligence via SCIP indexes for TypeScript/JavaScript, Python, Go, and Rust.
 
-Feature and CLI output parity with upstream **scip-cli 2.5.0** (Python reference). Cross-language integration tests compare stdout/stderr/exit codes against `scip-cli` on PATH.
+Feature and CLI output parity with upstream **scip-cli 2.8.0** (Python reference). Cross-language integration tests compare stdout/stderr/exit codes against `scip-cli` on PATH.
 
 ## Why
 
@@ -16,7 +16,7 @@ AI agents waste tokens on grep and file scanning. scip-cli gives precise, type-a
 
 ```bash
 cargo install --path .
-scip-cli --version   # must show 2.5.0
+scip-cli --version   # must show 2.8.0
 ```
 
 The installed binary is `scip-cli` — rename or symlink to `scip-cli-rust` so you do **not** shadow Python `scip-cli` on PATH.
