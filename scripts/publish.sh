@@ -34,7 +34,8 @@ creates a GitHub release, publishes to crates.io, then:
   cargo uninstall scip-cli
   cargo install --path .   (only if that mapping existed before publish)
 
-Requires CRATES_IO_TOKEN or CARGO_REGISTRY_TOKEN in .env or the environment.
+Requires crates.io auth: ~/.cargo/credentials.toml (cargo login), or
+CARGO_REGISTRY_TOKEN / CRATES_IO_TOKEN in the environment or .env.
 EOF
 	exit 1
 }
@@ -83,7 +84,7 @@ has_local_mapping() {
 	cargo install --list 2>/dev/null | grep -F "${CRATE_NAME} " | grep -qF "(${ROOT})"
 }
 
-load_registry_token() {
+ensure_crates_io_auth() {
 	if [[ -f "${ROOT}/.env" ]]; then
 		set -a
 		# shellcheck disable=SC1091
@@ -93,10 +94,19 @@ load_registry_token() {
 	if [[ -z "${CARGO_REGISTRY_TOKEN:-}" && -n "${CRATES_IO_TOKEN:-}" ]]; then
 		export CARGO_REGISTRY_TOKEN="${CRATES_IO_TOKEN}"
 	fi
-	if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
-		echo "Error: set CRATES_IO_TOKEN or CARGO_REGISTRY_TOKEN in .env or the environment" >&2
-		exit 1
+	if [[ -n "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+		return 0
 	fi
+
+	local creds="${CARGO_HOME:-${HOME}/.cargo}/credentials.toml"
+	if [[ -f "${creds}" ]] && grep -qE '^\s*token\s*=' "${creds}"; then
+		# cargo publish reads credentials.toml natively; no export needed
+		return 0
+	fi
+
+	echo "Error: crates.io auth not found. Run: cargo login" >&2
+	echo "  or set CARGO_REGISTRY_TOKEN / CRATES_IO_TOKEN in the environment or ${ROOT}/.env" >&2
+	exit 1
 }
 
 "${ROOT}/scripts/test.sh"
@@ -154,7 +164,7 @@ cargo install ${CRATE_NAME} --version {{VERSION}}
 EOF
 )" --execute
 
-load_registry_token
+ensure_crates_io_auth
 
 echo "Uploading to crates.io..."
 cargo publish
