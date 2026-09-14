@@ -101,3 +101,22 @@ Rust emits sed-adapted `SKILL.md`; Python emits upstream text. Cross-test can on
 
 ### 24. tsconfig `"include"` can be a string or an array
 Handled only the array branch first; single-string form exists in the wild.
+
+---
+
+## v2.8.0 parity pass — Rust harness / crate layout
+
+### 25. `pub mod` in `lib.rs` does not reach the binary crate
+Added `exclude` to the library; `commands/reindex.rs` still failed with `no exclude in the root`. Binary needs its own `mod exclude;` in `main.rs` — lib and bin are separate crate roots.
+
+### 26. `#[cfg(test)]` helpers are not linked into integration tests
+`postprocess_index_for_tests` in `indexing.rs` compiled for unit tests only. `tests/test_exclude_globs.rs` couldn't call it — integration tests link the library **without** `--cfg test`. Moved the prune test into `indexing::exclude_tests` inside `src/`.
+
+### 27. Different reindex flags need separate `OnceLock` sessions
+Default `PY_SESSION` / `RUST_SESSION` are built with plain `reindex`. Exclude cross-tests need another fixture copy + HOME + indexer per flag set (`EXCLUDE_PY_SESSION`, `EXCLUDE_RUST_SESSION`). Can't reuse one cached index for both.
+
+### 28. One failed lazy-init must not poison the global skip flag
+First attempt set `INDEX_SKIP` when exclude reindex failed — entire parity suite skipped, including unrelated cases. Partial init needs per-session `Option` + test-local `require_*`; only hard prerequisites (no `npx`, no Python on PATH) belong in global skip.
+
+### 29. Cross-parity `init_globals()` stacks full reindexes before any assertion
+Plain py + rust + exclude-py + exclude-rust = four indexer runs in one `OnceLock` init. `cargo test --test test_cross_language_parity` always pays that cost on first test; no pytest session-scoped fixture to defer or split variants.
