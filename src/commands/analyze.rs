@@ -1,6 +1,24 @@
 use crate::analyze;
+use crate::analyze::live::{bind_live, reset_live};
+use crate::paths::normalize_path_scope;
 use crate::session;
 use anyhow::Result;
+
+pub use crate::analyze::project_include_tests;
+
+pub fn project_path_scope_error(
+    target: &Option<String>,
+    path_scope: &Option<String>,
+) -> Option<String> {
+    if target.is_none() && path_scope.is_some() {
+        Some(format!(
+            "Error: use analyze {:?} for directory scope (not analyze --path)",
+            path_scope.as_ref().unwrap()
+        ))
+    } else {
+        None
+    }
+}
 
 pub fn main(
     target: Option<String>,
@@ -11,8 +29,14 @@ pub fn main(
     priority: Option<String>,
     check: Vec<String>,
 ) -> Result<()> {
-    if path.is_some() {
-        eprintln!("analyze does not support --path");
+    let (db, project_root) = session::setup()?;
+    let path_scope = match path.as_deref() {
+        None => None,
+        Some(path_arg) => Some(normalize_path_scope(path_arg, &project_root)?),
+    };
+
+    if let Some(message) = project_path_scope_error(&target, &path_scope) {
+        eprintln!("{}", message);
         std::process::exit(1);
     }
 
@@ -33,14 +57,14 @@ pub fn main(
         }
     };
 
-    let (db, _project_root) = session::setup()?;
-    let path_scope = path.as_deref();
+    let live_guard = bind_live(&db);
+    let path_scope_ref = path_scope.as_deref();
 
     let sections = if let Some(target) = target {
         analyze::analyze_target(
             &db,
             &target,
-            path_scope,
+            path_scope_ref,
             limit,
             include_tests,
             priorities.as_ref(),
@@ -50,7 +74,7 @@ pub fn main(
     } else {
         analyze::analyze_project(
             &db,
-            path_scope,
+            path_scope_ref,
             limit,
             include_tests,
             priorities.as_ref(),
@@ -58,6 +82,7 @@ pub fn main(
             per_check_limit,
         )?
     };
+    reset_live(live_guard);
 
     for section in sections {
         println!("=== {} ===", section.title);

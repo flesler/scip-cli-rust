@@ -115,7 +115,6 @@ pub fn collect_from_producer_opts(
 }
 
 /// Filter an in-memory candidate list until `limit` rows pass `accept`.
-#[allow(dead_code)]
 pub fn collect_from_iterable(
     limit: usize,
     candidates: impl IntoIterator<Item = String>,
@@ -124,7 +123,6 @@ pub fn collect_from_iterable(
     collect_from_iterable_opts(limit, candidates, accept, ANALYZE_MAX_SCAN_ROWS)
 }
 
-#[allow(dead_code)]
 pub fn collect_from_iterable_opts(
     limit: usize,
     candidates: impl IntoIterator<Item = String>,
@@ -307,5 +305,23 @@ pub fn section(title: &str, lines: Vec<String>, preface: Option<&str>) -> Sectio
             lines,
             preface: preface.map(|s| s.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_from_iterable;
+
+    #[test]
+    fn collect_from_iterable_respects_limit_and_filter() {
+        let candidates = vec!["keep".to_string(), "drop".to_string()];
+        let lines = collect_from_iterable(1, candidates, |candidate| {
+            if candidate == "drop" {
+                None
+            } else {
+                Some(candidate.to_string())
+            }
+        });
+        assert_eq!(lines, vec!["keep"]);
     }
 }

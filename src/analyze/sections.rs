@@ -126,29 +126,26 @@ impl Check<'_> {
     }
 }
 
-const RG_STEM: &str =
-    "Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)";
-
 pub const FALSE_POSITIVE_PREFACES: &[(&str, &str)] = &[
     (
         "dead_exports",
-        "Warn: SCIP misses require()/default exports; empty rdeps is not unused.",
+        "Warn: SCIP misses require()/default exports; empty rdeps is not unused. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "dead_files",
-        "Warn: SCIP often has no import edge (named import, barrel, require).",
+        "Warn: SCIP often has no import edge (named import, barrel, require). Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "unreferenced",
-        "Warn: no index mentions — may still be called dynamically.",
+        "Warn: no index mentions — may still be called dynamically. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "same_file_only",
-        "Warn: in-file only in SCIP — callers may be unindexed.",
+        "Warn: in-file only in SCIP — callers may be unindexed. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "stale_types",
-        "Warn: type-only imports are often dropped by SCIP.",
+        "Warn: type-only imports are often dropped by SCIP. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "cycles",
@@ -156,19 +153,19 @@ pub const FALSE_POSITIVE_PREFACES: &[(&str, &str)] = &[
     ),
     (
         "dead_in_file",
-        "Warn: SCIP may miss dynamic loading and export const arrows.",
+        "Warn: SCIP may miss dynamic loading and export const arrows. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "unreferenced_in_file",
-        "Warn: no index mentions — may still be registered dynamically.",
+        "Warn: no index mentions — may still be registered dynamically. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "unused_imports",
-        "Warn: may still be a type-only use SCIP did not bind.",
+        "Warn: may still be a type-only use SCIP did not bind. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
     (
         "test_only",
-        "Warn: index may miss production calls, so this can look test-only.",
+        "Warn: index may miss production calls, so this can look test-only. Verify each row: rg -F STEM  (STEM = basename of the (...) path, no extension; ignore hits in that same file)",
     ),
 ];
 
@@ -181,13 +178,7 @@ pub fn preface_for(key: &str) -> Option<String> {
     FALSE_POSITIVE_PREFACES
         .iter()
         .find(|(k, _)| *k == key)
-        .map(|(_, body)| {
-            if key == "cycles" || key == "test_only" {
-                body.to_string()
-            } else {
-                format!("{} {}", body, RG_STEM)
-            }
-        })
+        .map(|(_, body)| body.to_string())
 }
 
 pub struct RowBudget {

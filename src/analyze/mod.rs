@@ -17,6 +17,16 @@ use rusqlite::Connection;
 pub use common::Section;
 pub use sections::{parse_checks, parse_priorities, Priority, RowBudget};
 
+/// File-target analyze always includes that file, even when it is a test path.
+pub fn project_include_tests(include_tests: bool, scope: Option<&str>) -> bool {
+    if let Some(scope) = scope {
+        if common::is_test_path(scope) {
+            return true;
+        }
+    }
+    include_tests
+}
+
 pub fn analyze_project(
     db: &Connection,
     path_scope: Option<&str>,
@@ -26,7 +36,6 @@ pub fn analyze_project(
     check_keys: Option<&HashSet<String>>,
     per_check_limit: Option<usize>,
 ) -> Result<Vec<Section>> {
-    let _live_guard = live::bind_live(db);
     let mut budget = RowBudget::new(limit);
     Ok(project::run_all(
         db,
@@ -52,7 +61,6 @@ pub fn analyze_target(
 ) -> Result<Vec<Section>> {
     use targets::AnalyzeKind;
 
-    let _live_guard = live::bind_live(db);
     let project_root = std::env::current_dir()?;
     let resolved = targets::resolve_analyze_target(db, target, &project_root, path_scope)?;
 
@@ -110,11 +118,7 @@ pub fn analyze_target(
         }
         AnalyzeKind::File => {
             let scope = resolved.scope.as_deref().unwrap_or("");
-            let file_include = if common::is_test_path(scope) {
-                true
-            } else {
-                include_tests
-            };
+            let file_include = project_include_tests(include_tests, Some(scope));
             sections.extend(project::run_all(
                 db,
                 limit,

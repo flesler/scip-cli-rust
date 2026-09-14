@@ -226,7 +226,7 @@ impl AnalyzeDbBuilder {
 
 pub fn mini_codebase_db() -> Connection {
     let mut b = AnalyzeDbBuilder::new();
-    let greet_sym = b.define("src/lib.ts", "greet", 0, 10);
+    let foo_sym = b.define("src/lib.ts", "foo", 0, 10);
     b.define("src/lib.ts", "Orphan", 0, 10);
     let same_file = b.define("src/lib.ts", "sameFileHelper", 0, 10);
     b.reference("src/lib.ts", same_file);
@@ -236,9 +236,9 @@ pub fn mini_codebase_db() -> Connection {
     let module_used = b.define("src/lib.ts", "moduleUsed", 0, 10);
     b.reference("src/lib.ts", module_used);
     b.define("src/consumer.ts", "message", 0, 10);
-    b.reference("src/consumer.ts", greet_sym);
+    b.reference("src/consumer.ts", foo_sym);
     b.reference("src/consumer.ts", bar);
-    b.import_symbol("src/consumer.ts", greet_sym);
+    b.import_symbol("src/consumer.ts", foo_sym);
     b.import_symbol("src/importer.ts", unused);
     b.add_file("tests/harness.ts");
     b.reference("tests/harness.ts", test_only);

@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod cache;
+pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod debug;
@@ -19,6 +20,12 @@ pub mod source;
 pub mod sql;
 pub mod symbols;
 pub mod targets;
+
+pub use analyze::common::{collect_from_iterable, collect_from_producer, collect_until_limit};
+
+pub fn run_cli() -> anyhow::Result<()> {
+    cli::run_cli()
+}
 
 #[cfg(test)]
 mod tests {

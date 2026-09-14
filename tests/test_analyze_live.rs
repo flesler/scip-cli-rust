@@ -1,7 +1,9 @@
 mod analyze_db;
 
 use analyze_db::AnalyzeDbBuilder;
-use scip_cli::analyze::live::{bind_live, is_low_signal_dead_file, live_for, reset_live};
+use scip_cli::analyze::live::{
+    bind_live, is_low_signal_dead_file, live_for, reset_live, test_new_count, test_reset_new_count,
+};
 
 #[test]
 fn test_is_low_signal_dead_file() {
@@ -40,36 +42,43 @@ fn test_is_low_signal_dead_file() {
 
 #[test]
 fn test_live_for_reuses_one_index_during_a_pass() {
+    test_reset_new_count();
     let db = AnalyzeDbBuilder::new().finish();
     let guard = bind_live(&db);
     let first = live_for(&db);
     let second = live_for(&db);
-    assert_eq!(first.live_module_docs.len(), second.live_module_docs.len());
-    assert_eq!(first.live_alias_bases.len(), second.live_alias_bases.len());
+    assert_eq!(first.live_module_docs, second.live_module_docs);
+    assert_eq!(first.live_alias_bases, second.live_alias_bases);
     reset_live(guard);
+    assert_eq!(test_new_count(), 1);
 }
 
 #[test]
 fn test_nested_bind_live_reuses_same_index() {
+    test_reset_new_count();
     let db = AnalyzeDbBuilder::new().finish();
     let outer = bind_live(&db);
-    let first_count = live_for(&db).live_module_docs.len();
+    let first = live_for(&db);
     let inner = bind_live(&db);
-    assert_eq!(live_for(&db).live_module_docs.len(), first_count);
+    let nested = live_for(&db);
+    assert_eq!(first.live_module_docs, nested.live_module_docs);
+    assert_eq!(first.live_alias_bases, nested.live_alias_bases);
     reset_live(inner);
-    assert_eq!(live_for(&db).live_module_docs.len(), first_count);
+    assert_eq!(live_for(&db).live_module_docs, first.live_module_docs);
     reset_live(outer);
+    assert_eq!(test_new_count(), 1);
     let unbound = live_for(&db);
-    assert!(unbound.live_module_docs.len() >= first_count);
+    assert_eq!(unbound.live_module_docs, first.live_module_docs);
 }
 
 #[test]
 fn test_live_for_does_not_reuse_index_for_a_different_db() {
+    test_reset_new_count();
     let db = AnalyzeDbBuilder::new().finish();
     let other = AnalyzeDbBuilder::new().finish();
     let guard = bind_live(&db);
-    let bound_count = live_for(&db).live_module_docs.len();
-    let other_count = live_for(&other).live_module_docs.len();
-    assert_eq!(other_count, bound_count);
+    let _bound = live_for(&db);
+    let _other = live_for(&other);
     reset_live(guard);
+    assert_eq!(test_new_count(), 2);
 }

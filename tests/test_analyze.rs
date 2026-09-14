@@ -4,11 +4,17 @@ use std::collections::HashSet;
 
 use analyze_db::{mini_codebase_db, AnalyzeDbBuilder};
 use scip_cli::analyze::common::{
-    analyze_noise, is_component_props_type, is_test_path, stale_type_noise,
+    analyze_noise, collect_from_iterable, is_component_props_type, is_test_path, stale_type_noise,
 };
 use scip_cli::analyze::file as file_checks;
 use scip_cli::analyze::project as project_checks;
-use scip_cli::analyze::sections::{Priority, RowBudget, TRUNCATION_LINE};
+use scip_cli::analyze::project_include_tests;
+use scip_cli::analyze::sections::{
+    parse_checks, parse_priorities, preface_for, Priority, RowBudget, TRUNCATION_LINE,
+};
+use scip_cli::analyze::symbol as symbol_checks;
+use scip_cli::analyze::targets::{list_dir_files, resolve_analyze_target};
+use scip_cli::commands::analyze::project_path_scope_error;
 
 #[test]
 fn test_is_test_path() {
@@ -267,4 +273,342 @@ fn test_one_live_index_across_project_and_file_when_bound() {
     file_checks::run_all(&db, "src/lib.ts", 500, None, Some(&mut budget), None, None);
     reset_live(guard);
     assert_eq!(test_new_count(), 1);
+}
+
+#[test]
+fn test_collect_from_iterable_stops_at_limit() {
+    let candidates = vec!["a".to_string(), "skip".to_string(), "b".to_string()];
+    let lines = collect_from_iterable(2, candidates, |candidate| {
+        if candidate == "skip" {
+            None
+        } else {
+            Some(candidate.to_string())
+        }
+    });
+    assert_eq!(lines, vec!["a", "b"]);
+}
+
+#[test]
+fn test_hotspots_finds_foo_like_hub() {
+    let db = mini_codebase_db();
+    let lines = project_checks::hotspots(&db, 5, false, None);
+    assert!(lines.iter().any(|line| line.contains("foo")));
+}
+
+#[test]
+fn test_hotspots_scoped_to_directory() {
+    let db = mini_codebase_db();
+    let all_lines = project_checks::hotspots(&db, 20, false, None);
+    let scoped = project_checks::hotspots(&db, 20, false, Some("src/cycle"));
+    assert!(!scoped.is_empty());
+    assert!(scoped.iter().all(|line| line.contains("cycle/")));
+    assert!(scoped.len() <= all_lines.len());
+}
+
+#[test]
+fn test_cycles_scoped_to_directory() {
+    let db = mini_codebase_db();
+    let lines = project_checks::cycles(&db, 10, false, Some("src/cycle"));
+    assert!(lines
+        .iter()
+        .any(|line| { line.contains("cycle/a.ts") && line.contains("cycle/b.ts") }));
+}
+
+#[test]
+fn test_cycles_finds_mutual_dependency() {
+    let db = mini_codebase_db();
+    let lines = project_checks::cycles(&db, 10, false, None);
+    assert!(lines
+        .iter()
+        .any(|line| { line.contains("cycle/a.ts") && line.contains("cycle/b.ts") }));
+}
+
+#[test]
+fn test_cycles_ignores_type_only_mutual_imports() {
+    let mut b = AnalyzeDbBuilder::new();
+    let t_a = b.define_type("src/types/a.ts", "AType", 0, 5);
+    let t_b = b.define_type("src/types/b.ts", "BType", 0, 5);
+    b.reference("src/types/a.ts", t_b);
+    b.reference("src/types/b.ts", t_a);
+    let lines = project_checks::cycles(&b.finish(), 10, false, None);
+    assert!(!lines
+        .iter()
+        .any(|line| { line.contains("types/a.ts") && line.contains("types/b.ts") }));
+}
+
+#[test]
+fn test_cycles_keeps_runtime_mutual_imports() {
+    let mut b = AnalyzeDbBuilder::new();
+    let sym_b = b.define("src/runtime/b.ts", "runB", 0, 10);
+    let sym_a = b.define("src/runtime/a.ts", "runA", 0, 10);
+    b.reference("src/runtime/a.ts", sym_b);
+    b.reference("src/runtime/b.ts", sym_a);
+    let lines = project_checks::cycles(&b.finish(), 10, false, None);
+    assert!(lines
+        .iter()
+        .any(|line| { line.contains("runtime/a.ts") && line.contains("runtime/b.ts") }));
+}
+
+#[test]
+fn test_dead_exports_includes_orphan() {
+    let db = mini_codebase_db();
+    let lines = project_checks::dead_exports(&db, 20, false, None);
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Orphan") || line.contains("deadFn")));
+}
+
+#[test]
+fn test_unreferenced_finds_orphan() {
+    let db = mini_codebase_db();
+    let lines = project_checks::unreferenced_symbols(&db, 20, false, None);
+    assert!(lines.iter().any(|line| line.contains("Orphan")));
+    assert!(!lines.iter().any(|line| line.contains("foo")));
+}
+
+#[test]
+fn test_same_file_only_finds_helper() {
+    let db = mini_codebase_db();
+    let lines = project_checks::same_file_only(&db, 20, false, None);
+    assert!(lines.iter().any(|line| line.contains("sameFileHelper")));
+    assert!(!lines.iter().any(|line| line.contains("Orphan")));
+}
+
+#[test]
+fn test_test_only_symbols() {
+    let db = mini_codebase_db();
+    let lines = project_checks::symbols_test_only_consumers(&db, 20, false, None);
+    assert!(lines.iter().any(|line| line.contains("testOnlyFn")));
+    assert!(!lines.iter().any(|line| line.contains("moduleUsed")));
+}
+
+#[test]
+fn test_run_all_check_keys_only() {
+    let db = mini_codebase_db();
+    let check_keys = HashSet::from(["cycles".to_string()]);
+    let sections =
+        project_checks::run_all(&db, 500, false, None, None, None, Some(&check_keys), None);
+    assert_eq!(sections.len(), 1);
+    assert!(sections[0].title.contains("Cycles"));
+}
+
+#[test]
+fn test_run_all_check_and_priority_and() {
+    let db = mini_codebase_db();
+    let priorities = HashSet::from([Priority::High]);
+    let check_keys = HashSet::from(["cycles".to_string(), "hotspots".to_string()]);
+    let sections = project_checks::run_all(
+        &db,
+        500,
+        false,
+        None,
+        Some(&priorities),
+        None,
+        Some(&check_keys),
+        None,
+    );
+    assert_eq!(sections.len(), 1);
+    assert!(sections[0].title.contains("Cycles"));
+}
+
+#[test]
+fn test_dead_files_empty_rdeps() {
+    let mut b = AnalyzeDbBuilder::new();
+    let used = b.define("src/used.ts", "usedFn", 0, 10);
+    b.reference("src/entry.ts", used);
+    b.define("src/orphan.ts", "orphanFn", 0, 10);
+    b.define("tests/orphan.spec.ts", "testHelper", 0, 10);
+    let db = b.finish();
+    let lines = project_checks::dead_files(&db, 20, false, None);
+    assert!(lines.contains(&"src/orphan.ts".to_string()));
+    assert!(lines.contains(&"src/entry.ts".to_string()));
+    assert!(!lines.contains(&"src/used.ts".to_string()));
+    assert!(!lines.iter().any(|line| line.contains("orphan.spec.ts")));
+    let with_tests = project_checks::dead_files(&db, 20, true, None);
+    assert!(with_tests
+        .iter()
+        .any(|line| line.contains("orphan.spec.ts")));
+}
+
+#[test]
+fn test_change_surface_lists_exports() {
+    let db = mini_codebase_db();
+    let lines = file_checks::change_surface(&db, "src/lib.ts", 10);
+    assert!(lines.iter().any(|line| line.contains("foo")));
+}
+
+#[test]
+fn test_unused_imports_finds_never_used() {
+    let db = mini_codebase_db();
+    let lines = file_checks::unused_imports(&db, "src/importer.ts", 10);
+    assert!(lines.iter().any(|line| line.contains("deadFn")));
+}
+
+#[test]
+fn test_file_consumers_lists_consumer() {
+    let db = mini_codebase_db();
+    let lines = file_checks::file_consumers(&db, "src/lib.ts", 10);
+    assert!(lines.iter().any(|line| line.contains("consumer.ts")));
+}
+
+#[test]
+fn test_same_file_helper_not_in_dead_exports() {
+    let db = mini_codebase_db();
+    let dead = project_checks::dead_exports(&db, 20, false, None);
+    assert!(!dead.iter().any(|line| line.contains("sameFileHelper")));
+    let same = project_checks::same_file_only(&db, 20, false, None);
+    assert!(same.iter().any(|line| line.contains("sameFileHelper")));
+}
+
+#[test]
+fn test_same_file_only_skips_dynamic_load_modules() {
+    let mut b = AnalyzeDbBuilder::new();
+    let handler = b.define("src/rules/handler.ts", "onEvent", 0, 10);
+    b.reference("src/rules/handler.ts", handler);
+    let lines = project_checks::same_file_only(&b.finish(), 20, false, None);
+    assert!(!lines.iter().any(|line| line.contains("onEvent")));
+}
+
+#[test]
+fn test_false_positive_prefaces_match_python() {
+    let dead = preface_for("dead_exports").unwrap();
+    assert!(dead.contains("rdeps"));
+    assert!(dead.contains("rg -F STEM"));
+    let test_only = preface_for("test_only").unwrap();
+    assert!(test_only.contains("rg -F STEM"));
+    let cycles = preface_for("cycles").unwrap();
+    assert!(!cycles.contains("rg -F STEM"));
+}
+
+#[test]
+fn test_parse_priorities() {
+    assert!(parse_priorities(None).unwrap().is_none());
+    assert_eq!(
+        parse_priorities(Some("high")).unwrap(),
+        Some(HashSet::from([Priority::High]))
+    );
+    assert_eq!(
+        parse_priorities(Some("1,medium")).unwrap(),
+        Some(HashSet::from([Priority::High, Priority::Medium]))
+    );
+}
+
+#[test]
+fn test_parse_checks() {
+    assert!(parse_checks(None).is_ok());
+    assert!(parse_checks(Some(&[])).unwrap().is_none());
+    assert_eq!(
+        parse_checks(Some(&["cycles".to_string()])).unwrap(),
+        Some(HashSet::from(["cycles".to_string()]))
+    );
+    assert_eq!(
+        parse_checks(Some(&["cycles,hotspots".to_string()])).unwrap(),
+        Some(HashSet::from([
+            "cycles".to_string(),
+            "hotspots".to_string()
+        ]))
+    );
+    assert!(parse_checks(Some(&["not_a_check".to_string()])).is_err());
+}
+
+#[test]
+fn test_resolve_directory_from_index_prefix() {
+    let db = mini_codebase_db();
+    let resolved =
+        resolve_analyze_target(&db, "src/cycle", std::path::Path::new("."), None).unwrap();
+    assert_eq!(resolved.kind, scip_cli::analyze::targets::AnalyzeKind::Dir);
+    assert_eq!(resolved.scope.as_deref(), Some("src/cycle"));
+    let files = list_dir_files(&db, "src/cycle", false);
+    assert_eq!(files, vec!["src/cycle/a.ts", "src/cycle/b.ts"]);
+}
+
+#[test]
+fn test_resolve_single_file() {
+    let db = mini_codebase_db();
+    let resolved =
+        resolve_analyze_target(&db, "src/lib.ts", std::path::Path::new("."), None).unwrap();
+    assert_eq!(resolved.kind, scip_cli::analyze::targets::AnalyzeKind::File);
+    assert_eq!(resolved.scope.as_deref(), Some("src/lib.ts"));
+}
+
+#[test]
+fn test_resolve_symbol_when_not_file_or_dir() {
+    let db = mini_codebase_db();
+    let resolved = resolve_analyze_target(&db, "foo", std::path::Path::new("."), None).unwrap();
+    assert_eq!(
+        resolved.kind,
+        scip_cli::analyze::targets::AnalyzeKind::Symbol
+    );
+    assert_eq!(resolved.symbol_name.as_deref(), Some("foo"));
+}
+
+#[test]
+fn test_consumer_files_for_foo() {
+    let db = mini_codebase_db();
+    let foo_id: i64 = db
+        .query_row(
+            "SELECT id FROM global_symbols WHERE display_name = 'foo'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let lines = symbol_checks::consumer_files(&db, foo_id, 10);
+    assert!(lines.iter().any(|line| line.contains("consumer.ts")));
+}
+
+#[test]
+fn test_symbol_pressure_has_metrics() {
+    let db = mini_codebase_db();
+    let foo_id: i64 = db
+        .query_row(
+            "SELECT id FROM global_symbols WHERE display_name = 'foo'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let lines = symbol_checks::symbol_pressure(&db, foo_id);
+    assert!(lines.iter().any(|line| line.contains("fan_in=")));
+}
+
+#[test]
+fn test_def_context() {
+    let db = mini_codebase_db();
+    let foo_id: i64 = db
+        .query_row(
+            "SELECT id FROM global_symbols WHERE display_name = 'foo'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let lines = symbol_checks::def_context(&db, foo_id);
+    assert!(lines.iter().any(|line| line.contains("kind=function")));
+}
+
+#[test]
+fn test_symbol_run_all_returns_five_sections() {
+    let db = mini_codebase_db();
+    let foo_id: i64 = db
+        .query_row(
+            "SELECT id FROM global_symbols WHERE display_name = 'foo'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let sections = symbol_checks::run_all(&db, foo_id, 500, None, None, None, None);
+    assert_eq!(sections.len(), 5);
+}
+
+#[test]
+fn test_project_include_tests_for_test_file_path() {
+    assert!(project_include_tests(false, Some("tests/test_foo.py")));
+    assert!(!project_include_tests(false, Some("scip_cli/queries.py")));
+    assert!(project_include_tests(true, Some("scip_cli/queries.py")));
+}
+
+#[test]
+fn test_project_analyze_rejects_path_without_target() {
+    let message = project_path_scope_error(&None, &Some("pkg".to_string()));
+    assert!(message.is_some());
+    assert!(message.unwrap().contains("not analyze --path"));
+    assert!(project_path_scope_error(&Some("pkg".to_string()), &Some("pkg".to_string())).is_none());
 }
