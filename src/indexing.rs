@@ -41,7 +41,28 @@ fn format_db_size(db_path: &Path) -> String {
     }
 }
 
-pub fn log_index_complete(db_path: &Path, lang: &str, projects: Option<usize>, skipped: usize) {
+pub fn format_elapsed(seconds: f64) -> String {
+    if seconds >= 60.0 {
+        let minutes = (seconds / 60.0) as u64;
+        let secs = (seconds - minutes as f64 * 60.0).round() as u64;
+        if secs == 60 {
+            return format!("{}m 0s", minutes + 1);
+        }
+        return format!("{}m {}s", minutes, secs);
+    }
+    if seconds >= 10.0 {
+        return format!("{}s", seconds.round() as u64);
+    }
+    format!("{:.1}s", seconds)
+}
+
+pub fn log_index_complete(
+    db_path: &Path,
+    lang: &str,
+    projects: Option<usize>,
+    skipped: usize,
+    elapsed_seconds: Option<f64>,
+) {
     let size = format_db_size(db_path);
     let mut suffix = String::new();
     if let Some(p) = projects {
@@ -51,6 +72,9 @@ pub fn log_index_complete(db_path: &Path, lang: &str, projects: Option<usize>, s
                 suffix.push_str(&format!(", {} skipped", skipped));
             }
         }
+    }
+    if let Some(elapsed) = elapsed_seconds {
+        suffix.push_str(&format!(", {}", format_elapsed(elapsed)));
     }
     eprintln!(
         "Indexed {} ({}, {}{})",
@@ -1239,6 +1263,7 @@ fn index_project(
                 "typescript",
                 if total > 1 { Some(total) } else { None },
                 skipped,
+                None,
             );
         }
         return Ok((output_db, skipped, total));
@@ -1282,6 +1307,7 @@ fn index_project(
             lang_label,
             if total > 1 { Some(total) } else { None },
             skipped,
+            None,
         );
     }
     Ok((output_db, skipped, total))
@@ -1313,6 +1339,7 @@ pub fn get_db(project_root: Option<&Path>) -> anyhow::Result<Connection> {
                     lang.as_str(),
                     if total > 1 { Some(total) } else { None },
                     skipped,
+                    None,
                 );
             }
             Err(e) => {
@@ -1347,6 +1374,7 @@ pub fn reindex(
     }
 
     // Re-index
+    let started = std::time::Instant::now();
     match index_project(project_root, language, &cache_dir, true, true) {
         Ok((_output_db, skipped, total)) => {
             cache::promote_next_index(&cache_dir)?;
@@ -1355,6 +1383,7 @@ pub fn reindex(
                 language.as_str(),
                 if total > 1 { Some(total) } else { None },
                 skipped,
+                Some(started.elapsed().as_secs_f64()),
             );
         }
         Err(e) => {
