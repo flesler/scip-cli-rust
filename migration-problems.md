@@ -131,3 +131,8 @@ Binary crate warns dead_code on helpers that tests call via the library. Kept fo
 
 ### 32. No `reindex --tsconfig` in Rust yet
 v2.9.0 Python tests for tsconfig scope persistence were not ported; Rust reindex still lacks `--tsconfig` entirely. Scope persistence covers `--path` only until tsconfig support lands.
+
+## v2.9.1 reindex elapsed time — Rust / publish
+
+### 33. `cargo install` smoke test sees Python `scip-cli` on PATH
+`scripts/publish.sh` runs `cargo install scip-cli --version X.Y.Z`, then `scip-cli --version`. Crate installs to `~/.cargo/bin/scip-cli`, but `command -v scip-cli` often resolves `~/.local/bin/scip-cli` (PyPI / editable Python) first. Smoke test failed with *unexpected installed version: scip-cli 2.9.1 (/home/flesler/.local/bin/scip-cli)* even though crates.io publish succeeded. Go avoids this by shipping `scip-cli-go` as the binary name. **Lesson:** Rust publish smoke must call `~/.cargo/bin/scip-cli` explicitly (or temporarily prepend `CARGO_HOME/bin` to PATH) when Python reference CLI shares the same command name.
