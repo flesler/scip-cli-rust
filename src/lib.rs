@@ -7,6 +7,7 @@ pub mod discover;
 pub mod exclude;
 pub mod indexing;
 pub mod merge;
+pub mod metadata;
 pub mod output;
 pub mod paths;
 pub mod project;

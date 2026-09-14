@@ -10,6 +10,7 @@ mod discover;
 mod exclude;
 mod indexing;
 mod merge;
+mod metadata;
 mod output;
 mod paths;
 mod project;
@@ -180,16 +181,51 @@ enum Commands {
     },
     /// Force re-indexing of the current project
     Reindex {
-        /// Index only tsconfig projects under PATH (repeatable; persisted until full reindex)
+        /// Index only tsconfig projects under PATH (repeatable; persisted in metadata.json)
         #[arg(long)]
         path: Vec<String>,
         /// Keep external library symbols without definitions (increases index size ~5x)
         #[arg(long)]
         with_external: bool,
-        /// Omit matching files from the SQLite index after conversion (repeatable)
+        /// Ignore persisted metadata.json; clear it unless scope/exclude flags are set on this run
         #[arg(long)]
-        exclude: Vec<String>,
+        fresh: bool,
     },
+}
+
+fn collect_reindex_exclude_groups() -> Vec<Vec<String>> {
+    let args: Vec<String> = std::env::args().collect();
+    let mut in_reindex = false;
+    let mut groups = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "reindex" {
+            in_reindex = true;
+            index += 1;
+            continue;
+        }
+        if !in_reindex {
+            index += 1;
+            continue;
+        }
+        if arg == "--exclude" {
+            let mut group = Vec::new();
+            index += 1;
+            while index < args.len() {
+                let next = &args[index];
+                if next == "--exclude" || next.starts_with('-') {
+                    break;
+                }
+                group.push(next.clone());
+                index += 1;
+            }
+            groups.push(group);
+            continue;
+        }
+        index += 1;
+    }
+    groups
 }
 
 fn main() -> Result<()> {
@@ -280,9 +316,10 @@ fn main() -> Result<()> {
         Commands::Reindex {
             path,
             with_external,
-            exclude,
+            fresh,
         } => {
-            commands::reindex::main(path, with_external, exclude)?;
+            let exclude_groups = collect_reindex_exclude_groups();
+            commands::reindex::main(path, with_external, exclude_groups, fresh)?;
         }
     }
 

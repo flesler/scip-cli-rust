@@ -4,57 +4,28 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use regex::Regex;
-use serde::Deserialize;
 
-use crate::cache;
 use crate::config;
-
-pub const EXCLUDE_FILENAME: &str = "index-exclude.json";
-
-#[derive(Deserialize)]
-struct PersistedExclude {
-    globs: Option<Vec<String>>,
-}
-
-fn exclude_path(project_root: &Path) -> std::path::PathBuf {
-    cache::get_cache_dir(project_root).join(EXCLUDE_FILENAME)
-}
+use crate::metadata::{load_metadata, save_metadata, IndexMetadata};
 
 pub fn load_persisted_exclude_globs(project_root: &Path) -> Vec<String> {
-    let path = exclude_path(project_root);
-    if !path.is_file() {
-        return Vec::new();
-    }
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let data: PersistedExclude = match serde_json::from_str(&text) {
-        Ok(d) => d,
-        Err(_) => return Vec::new(),
-    };
-    data.globs.unwrap_or_default()
+    load_metadata(project_root)
+        .exclude_globs
+        .unwrap_or_default()
 }
 
+#[allow(dead_code)]
 pub fn save_persisted_exclude_globs(
     project_root: &Path,
     globs: Option<&[String]>,
 ) -> anyhow::Result<()> {
-    let path = exclude_path(project_root);
-    if globs.is_none() || globs.is_some_and(|g| g.is_empty()) {
-        if path.is_file() {
-            std::fs::remove_file(&path)?;
-        }
-        return Ok(());
-    }
-    let globs = globs.unwrap();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let payload = serde_json::json!({ "globs": globs });
-    std::fs::write(
-        &path,
-        format!("{}\n", serde_json::to_string_pretty(&payload)?),
+    let current = load_metadata(project_root);
+    save_metadata(
+        project_root,
+        &IndexMetadata {
+            scope_paths: current.scope_paths,
+            exclude_globs: globs.map(|items| items.to_vec()),
+        },
     )?;
     Ok(())
 }

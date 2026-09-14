@@ -120,3 +120,14 @@ First attempt set `INDEX_SKIP` when exclude reindex failed — entire parity sui
 
 ### 29. Cross-parity `init_globals()` stacks full reindexes before any assertion
 Plain py + rust + exclude-py + exclude-rust = four indexer runs in one `OnceLock` init. `cargo test --test test_cross_language_parity` always pays that cost on first test; no pytest session-scoped fixture to defer or split variants.
+
+## v2.9.0 metadata.json port — Rust / clap
+
+### 30. `clap` cannot derive `Vec<Vec<String>>` for `--exclude` with `nargs=*` append
+Python `argparse` `action=append` + `nargs=*` yields `[[]]` for bare `--exclude`. `#[arg(long, action = ArgAction::Append, num_args = 0..)] exclude: Vec<Vec<String>>` fails to compile — inner `Vec<String>` does not satisfy `FromStr`. Workaround: parse `--exclude` groups manually from `std::env::args()` in `main.rs` (`collect_reindex_exclude_groups`); `--exclude` no longer appears in `scip-cli reindex --help` (documented in SKILL.md).
+
+### 31. `save_index_scope` / `save_persisted_exclude_globs` only used from integration tests
+Binary crate warns dead_code on helpers that tests call via the library. Kept for parity with Python API; warnings are benign.
+
+### 32. No `reindex --tsconfig` in Rust yet
+v2.9.0 Python tests for tsconfig scope persistence were not ported; Rust reindex still lacks `--tsconfig` entirely. Scope persistence covers `--path` only until tsconfig support lands.
