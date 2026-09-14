@@ -9,6 +9,7 @@ use crate::cache;
 use crate::config;
 use crate::debug;
 use crate::discover;
+use crate::exclude;
 use crate::merge;
 use crate::project::Language;
 use crate::scip_tool;
@@ -368,6 +369,7 @@ fn convert_scip_to_db(
     scip_path: &Path,
     db_path: &Path,
     document_path_prefix: Option<&Path>,
+    exclude_globs: &[String],
 ) -> anyhow::Result<()> {
     if let Some(parent) = db_path.parent() {
         fs::create_dir_all(parent)?;
@@ -396,26 +398,188 @@ fn convert_scip_to_db(
         anyhow::bail!("Failed to convert index");
     }
 
-    postprocess_index(db_path)?;
+    postprocess_index(db_path, exclude_globs)?;
     if let Some(prefix) = document_path_prefix.and_then(project_path_prefix) {
         prefix_document_paths(db_path, &prefix)?;
     }
     Ok(())
 }
 
-fn postprocess_index(db_path: &Path) -> anyhow::Result<()> {
+fn postprocess_index(db_path: &Path, exclude_globs: &[String]) -> anyhow::Result<()> {
     let conn = Connection::open(db_path)?;
     conn.execute_batch("PRAGMA foreign_keys = OFF")?;
 
-    // Read SCIP_CLI_KEEP_EXTERNAL env var (defaults to false)
     let keep_external = std::env::var("SCIP_CLI_KEEP_EXTERNAL")
         .map(|v| v == "1")
         .unwrap_or(false);
 
+    if !exclude_globs.is_empty() {
+        prune_excluded_documents(&conn, exclude_globs)?;
+    }
     trim_unused_columns(&conn, keep_external)?;
     trim_mentions_to_known_symbols(&conn)?;
     trim_defn_to_known_symbols(&conn)?;
     Ok(())
+}
+
+fn prune_excluded_documents(conn: &Connection, exclude_globs: &[String]) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare("SELECT id, relative_path FROM documents")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let exclude_ids: Vec<i64> = rows
+        .filter_map(|r| r.ok())
+        .filter(|(_, path)| exclude::path_matches_any_glob(path, exclude_globs))
+        .map(|(id, _)| id)
+        .collect();
+    if exclude_ids.is_empty() {
+        return Ok(());
+    }
+
+    let placeholders = exclude_ids
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(",");
+    conn.execute_batch(
+        "CREATE TABLE documents_new (
+            id INTEGER PRIMARY KEY,
+            relative_path TEXT NOT NULL UNIQUE
+        );",
+    )?;
+    let sql = format!(
+        "INSERT INTO documents_new (id, relative_path) SELECT id, relative_path FROM documents WHERE id NOT IN ({})",
+        placeholders
+    );
+    let params: Vec<&dyn rusqlite::types::ToSql> = exclude_ids
+        .iter()
+        .map(|id| id as &dyn rusqlite::types::ToSql)
+        .collect();
+    conn.execute(&sql, params.as_slice())?;
+    conn.execute_batch("DROP TABLE documents; ALTER TABLE documents_new RENAME TO documents;")?;
+
+    if table_exists(conn, "chunks")? {
+        conn.execute_batch(
+            "CREATE TABLE chunks_new (
+                id INTEGER PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                start_line INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                occurrences BLOB NOT NULL
+            );
+            INSERT INTO chunks_new SELECT c.* FROM chunks c JOIN documents d ON c.document_id = d.id;
+            DROP TABLE chunks;
+            ALTER TABLE chunks_new RENAME TO chunks;",
+        )?;
+    }
+
+    if table_exists(conn, "mentions")? {
+        conn.execute_batch(
+            "CREATE TABLE mentions_new (
+                chunk_id INTEGER NOT NULL,
+                symbol_id INTEGER NOT NULL,
+                role INTEGER NOT NULL,
+                PRIMARY KEY (chunk_id, symbol_id, role)
+            );
+            INSERT INTO mentions_new (chunk_id, symbol_id, role)
+            SELECT m.chunk_id, m.symbol_id, m.role
+            FROM mentions m
+            JOIN chunks c ON c.id = m.chunk_id;
+            DROP TABLE mentions;
+            ALTER TABLE mentions_new RENAME TO mentions;",
+        )?;
+    }
+
+    if table_exists(conn, "defn_enclosing_ranges")? {
+        conn.execute_batch(
+            "CREATE TABLE defn_enclosing_ranges_new (
+                id INTEGER PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                symbol_id INTEGER NOT NULL,
+                start_line INTEGER NOT NULL,
+                start_char INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                end_char INTEGER NOT NULL
+            );
+            INSERT INTO defn_enclosing_ranges_new (
+                id, document_id, symbol_id, start_line, start_char, end_line, end_char
+            )
+            SELECT d.id, d.document_id, d.symbol_id, d.start_line, d.start_char, d.end_line, d.end_char
+            FROM defn_enclosing_ranges d
+            JOIN documents doc ON doc.id = d.document_id;
+            DROP TABLE defn_enclosing_ranges;
+            ALTER TABLE defn_enclosing_ranges_new RENAME TO defn_enclosing_ranges;",
+        )?;
+    }
+
+    conn.execute_batch(
+        "CREATE TABLE global_symbols_new (
+            id INTEGER PRIMARY KEY,
+            symbol TEXT NOT NULL UNIQUE,
+            display_name TEXT,
+            kind INTEGER
+        );
+        INSERT INTO global_symbols_new (id, symbol, display_name, kind)
+        SELECT g.id, g.symbol, g.display_name, g.kind
+        FROM global_symbols g
+        WHERE EXISTS (SELECT 1 FROM defn_enclosing_ranges d WHERE d.symbol_id = g.id)
+           OR EXISTS (SELECT 1 FROM mentions m WHERE m.symbol_id = g.id);
+        DROP TABLE global_symbols;
+        ALTER TABLE global_symbols_new RENAME TO global_symbols;",
+    )?;
+
+    if table_exists(conn, "mentions")? {
+        conn.execute_batch(
+            "CREATE TABLE mentions_new (
+                chunk_id INTEGER NOT NULL,
+                symbol_id INTEGER NOT NULL,
+                role INTEGER NOT NULL,
+                PRIMARY KEY (chunk_id, symbol_id, role)
+            );
+            INSERT INTO mentions_new (chunk_id, symbol_id, role)
+            SELECT m.chunk_id, m.symbol_id, m.role
+            FROM mentions m
+            JOIN global_symbols g ON g.id = m.symbol_id;
+            DROP TABLE mentions;
+            ALTER TABLE mentions_new RENAME TO mentions;",
+        )?;
+    }
+
+    if table_exists(conn, "defn_enclosing_ranges")? {
+        conn.execute_batch(
+            "CREATE TABLE defn_enclosing_ranges_new (
+                id INTEGER PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                symbol_id INTEGER NOT NULL,
+                start_line INTEGER NOT NULL,
+                start_char INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                end_char INTEGER NOT NULL
+            );
+            INSERT INTO defn_enclosing_ranges_new (
+                id, document_id, symbol_id, start_line, start_char, end_line, end_char
+            )
+            SELECT d.id, d.document_id, d.symbol_id, d.start_line, d.start_char, d.end_line, d.end_char
+            FROM defn_enclosing_ranges d
+            JOIN global_symbols g ON g.id = d.symbol_id;
+            DROP TABLE defn_enclosing_ranges;
+            ALTER TABLE defn_enclosing_ranges_new RENAME TO defn_enclosing_ranges;",
+        )?;
+    }
+
+    Ok(())
+}
+
+fn table_exists(conn: &Connection, name: &str) -> anyhow::Result<bool> {
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1",
+            [name],
+            |_| Ok(()),
+        )
+        .is_ok();
+    Ok(exists)
 }
 
 fn trim_unused_columns(conn: &Connection, keep_external: bool) -> anyhow::Result<()> {
@@ -633,6 +797,7 @@ fn index_one_discovered_project(
     work_dir: &Path,
     env: &std::collections::HashMap<String, String>,
     output_db: Option<&Path>,
+    exclude_globs: &[String],
 ) -> anyhow::Result<(String, Option<PathBuf>, Option<String>)> {
     fs::create_dir_all(work_dir)?;
     let label = project_label(project);
@@ -686,7 +851,7 @@ fn index_one_discovered_project(
         return Ok((label, None, Some(error)));
     }
 
-    convert_scip_to_db(&part_scip, &db_path, Some(project))?;
+    convert_scip_to_db(&part_scip, &db_path, Some(project), exclude_globs)?;
     Ok((label, Some(db_path), None))
 }
 
@@ -698,6 +863,7 @@ fn index_discovered_projects(
     replace: bool,
     progress_noun: &str,
     kind: DiscoveredIndexer,
+    exclude_globs: &[String],
 ) -> anyhow::Result<(PathBuf, usize, usize, usize)> {
     let output_db = cache::index_db_path(cache_dir, replace);
     let workers = index_workers()?;
@@ -735,9 +901,17 @@ fn index_discovered_projects(
             let skipped_arc = Arc::clone(&skipped_arc);
             let completed = Arc::clone(&completed);
 
+            let exclude_globs = exclude_globs.to_vec();
             let handle = thread::spawn(move || {
-                let result =
-                    index_one_discovered_project(kind, &root, &project, &work_dir, &env, None);
+                let result = index_one_discovered_project(
+                    kind,
+                    &root,
+                    &project,
+                    &work_dir,
+                    &env,
+                    None,
+                    &exclude_globs,
+                );
                 let mut completed = completed.lock().unwrap();
                 *completed += 1;
                 match result {
@@ -781,8 +955,15 @@ fn index_discovered_projects(
             } else {
                 None
             };
-            let (label, db_path, error) =
-                index_one_discovered_project(kind, root, project, &work_dir, env, direct_output)?;
+            let (label, db_path, error) = index_one_discovered_project(
+                kind,
+                root,
+                project,
+                &work_dir,
+                env,
+                direct_output,
+                exclude_globs,
+            )?;
             if let Some(db_path) = db_path {
                 part_dbs.push((index + 1, db_path));
             } else {
@@ -823,6 +1004,7 @@ fn index_one_ts_project(
     project: &Path,
     work_dir: &Path,
     env: &std::collections::HashMap<String, String>,
+    exclude_globs: &[String],
 ) -> anyhow::Result<(String, Option<PathBuf>, Option<String>)> {
     fs::create_dir_all(work_dir)?;
     let label = if project == Path::new(".") {
@@ -855,7 +1037,7 @@ fn index_one_ts_project(
     }
 
     let db_path = work_dir.join("index.db");
-    convert_scip_to_db(&part_scip, &db_path, None)?;
+    convert_scip_to_db(&part_scip, &db_path, None, exclude_globs)?;
     Ok((label, Some(db_path), None))
 }
 
@@ -864,6 +1046,7 @@ fn index_ts_batch(
     projects: &[PathBuf],
     work_dir: &Path,
     env: &std::collections::HashMap<String, String>,
+    exclude_globs: &[String],
 ) -> anyhow::Result<(String, Option<PathBuf>, Option<String>)> {
     fs::create_dir_all(work_dir)?;
     let label = projects
@@ -896,7 +1079,7 @@ fn index_ts_batch(
     }
 
     let db_path = work_dir.join("index.db");
-    convert_scip_to_db(&part_scip, &db_path, None)?;
+    convert_scip_to_db(&part_scip, &db_path, None, exclude_globs)?;
     Ok((label, Some(db_path), None))
 }
 
@@ -906,6 +1089,7 @@ fn index_typescript(
     projects: &[PathBuf],
     env: &std::collections::HashMap<String, String>,
     replace: bool,
+    exclude_globs: &[String],
 ) -> anyhow::Result<(PathBuf, usize, usize, usize)> {
     let output_db = cache::index_db_path(cache_dir, replace);
     let workers = index_workers()?;
@@ -945,11 +1129,12 @@ fn index_typescript(
             let skipped = Arc::clone(&skipped);
             let completed = Arc::clone(&completed);
 
+            let exclude_globs = exclude_globs.to_vec();
             let handle = thread::spawn(move || {
                 let result = if batch.len() == 1 {
-                    index_one_ts_project(&root, &batch[0], &work_dir, &env)
+                    index_one_ts_project(&root, &batch[0], &work_dir, &env, &exclude_globs)
                 } else {
-                    index_ts_batch(&root, &batch, &work_dir, &env)
+                    index_ts_batch(&root, &batch, &work_dir, &env, &exclude_globs)
                 };
                 let mut completed = completed.lock().unwrap();
                 *completed += batch.len();
@@ -1001,9 +1186,9 @@ fn index_typescript(
             }
             let work_dir = tmpdir_path.join(format!("part-{}", index + 1));
             let result = if batch.len() == 1 {
-                index_one_ts_project(root, &batch[0], &work_dir, env)?
+                index_one_ts_project(root, &batch[0], &work_dir, env, exclude_globs)?
             } else {
-                index_ts_batch(root, batch, &work_dir, env)?
+                index_ts_batch(root, batch, &work_dir, env, exclude_globs)?
             };
             let (label, db_path, error) = result;
             if let Some(db_path) = db_path {
@@ -1042,11 +1227,12 @@ fn index_project(
     fs::create_dir_all(cache_dir)?;
     let root = root.canonicalize()?;
     let env = indexer_env(Some(&root));
+    let exclude_globs = exclude::resolve_exclude_globs(&root)?;
 
     if lang == Language::TypeScript {
         let projects = typescript_projects(&root)?;
         let (output_db, _indexed, skipped, total) =
-            index_typescript(&root, cache_dir, &projects, &env, replace)?;
+            index_typescript(&root, cache_dir, &projects, &env, replace, &exclude_globs)?;
         if log {
             log_index_complete(
                 &output_db,
@@ -1088,6 +1274,7 @@ fn index_project(
         replace,
         progress_noun,
         kind,
+        &exclude_globs,
     )?;
     if log {
         log_index_complete(
@@ -1173,4 +1360,91 @@ pub fn reindex(project_root: &Path, _paths: &[String]) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod exclude_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_prune_excluded_documents() {
+        let tmp = TempDir::new().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE documents (
+                id INTEGER PRIMARY KEY,
+                relative_path TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE chunks (
+                id INTEGER PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                start_line INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                occurrences BLOB NOT NULL
+            );
+            CREATE TABLE global_symbols (
+                id INTEGER PRIMARY KEY,
+                symbol TEXT NOT NULL UNIQUE,
+                display_name TEXT,
+                kind INTEGER
+            );
+            CREATE TABLE mentions (
+                chunk_id INTEGER NOT NULL,
+                symbol_id INTEGER NOT NULL,
+                role INTEGER NOT NULL,
+                PRIMARY KEY (chunk_id, symbol_id, role)
+            );
+            CREATE TABLE defn_enclosing_ranges (
+                id INTEGER PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                symbol_id INTEGER NOT NULL,
+                start_line INTEGER NOT NULL,
+                start_char INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                end_char INTEGER NOT NULL
+            );
+            INSERT INTO documents VALUES (1, 'src/helper.ts'), (2, 'src/__tests__/fixtureOnly.spec.ts');
+            INSERT INTO chunks VALUES (1, 1, 0, 0, 10, X''), (2, 2, 0, 0, 10, X'');
+            INSERT INTO global_symbols VALUES
+                (1, 'sym-greet', 'greet', 12),
+                (2, 'sym-fixture', 'fixtureOnlyHelper', 12);
+            INSERT INTO mentions VALUES (1, 1, 1), (2, 2, 1);
+            INSERT INTO defn_enclosing_ranges VALUES
+                (1, 1, 1, 0, 0, 5, 0),
+                (2, 2, 2, 0, 0, 5, 0);
+        ",
+        )
+        .unwrap();
+        conn.close().unwrap();
+
+        let globs = vec![
+            "**/__tests__/**".to_string(),
+            "**/*.spec.ts".to_string(),
+            "**/*.test.ts".to_string(),
+        ];
+        postprocess_index(&db_path, &globs).unwrap();
+
+        let conn = Connection::open(&db_path).unwrap();
+        let paths: Vec<String> = conn
+            .prepare("SELECT relative_path FROM documents")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        let symbols: Vec<String> = conn
+            .prepare("SELECT display_name FROM global_symbols")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        assert_eq!(paths, vec!["src/helper.ts".to_string()]);
+        assert!(symbols.contains(&"greet".to_string()));
+        assert!(!symbols.contains(&"fixtureOnlyHelper".to_string()));
+    }
 }

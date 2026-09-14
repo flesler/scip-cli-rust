@@ -10,6 +10,7 @@ fn test_defaults_when_missing() {
     assert!(settings.max_heap_mb.is_none());
     assert!(settings.index_roots.is_empty());
     assert!(!settings.only_index_roots);
+    assert!(settings.exclude_globs.is_empty());
 }
 
 #[test]

@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config;
 pub mod debug;
 pub mod discover;
+pub mod exclude;
 pub mod indexing;
 pub mod merge;
 pub mod output;

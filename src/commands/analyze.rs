@@ -8,39 +8,32 @@ pub fn main(
     limit: usize,
     include_tests: bool,
     priority: Option<String>,
+    check: Vec<String>,
 ) -> Result<()> {
-    // Validate priority parameter
-    if let Some(ref p) = priority {
-        for part in p.split(',') {
-            let trimmed = part.trim();
-            if !trimmed.is_empty() && !["high", "medium", "low"].contains(&trimmed) {
-                eprintln!("Invalid priority: {}", trimmed);
-                std::process::exit(1);
-            }
-        }
-    }
-
-    // Reject --path for analyze (Python doesn't support it)
     if path.is_some() {
         eprintln!("analyze does not support --path");
         std::process::exit(1);
     }
 
+    let priorities = match analyze::parse_priorities(priority.as_deref()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let check_keys = match analyze::parse_checks(if check.is_empty() { None } else { Some(&check) })
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    };
+
     let (db, _project_root) = session::setup()?;
     let path_scope = path.as_deref();
-
-    let priorities = priority.as_deref().map(|p| {
-        p.split(',')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| match s {
-                "high" => analyze::Priority::High,
-                "medium" => analyze::Priority::Medium,
-                "low" => analyze::Priority::Low,
-                _ => analyze::Priority::Medium,
-            })
-            .collect::<Vec<_>>()
-    });
 
     let sections = if let Some(target) = target {
         analyze::analyze_target(
@@ -49,10 +42,18 @@ pub fn main(
             path_scope,
             limit,
             include_tests,
-            priorities.as_deref(),
+            priorities.as_ref(),
+            check_keys.as_ref(),
         )?
     } else {
-        analyze::analyze_project(&db, path_scope, limit, include_tests, priorities.as_deref())?
+        analyze::analyze_project(
+            &db,
+            path_scope,
+            limit,
+            include_tests,
+            priorities.as_ref(),
+            check_keys.as_ref(),
+        )?
     };
 
     for section in sections {

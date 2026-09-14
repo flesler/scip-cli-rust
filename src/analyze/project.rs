@@ -1,13 +1,14 @@
 // Project-wide analyze checks — SQL only
 
 use crate::analyze::common::{
-    analyze_noise, cycle_path_noise, file_pair_noise, is_test_path, short_name, stale_type_noise,
-    SYM_DEF_JOIN,
+    analyze_noise, cycle_path_noise, file_pair_noise, is_generated_analyze_path, is_test_path,
+    short_name, stale_type_noise, Section, SYM_DEF_JOIN,
 };
 use crate::analyze::graph::{fetch_file_edges, find_longer_cycles, FILE_EDGES_SQL};
 use crate::analyze::live::{
     file_has_scip_importers, has_same_file_reference_usage, has_same_file_usage_mention, LiveIndex,
 };
+use crate::analyze::sections::{run_checks, Check, Priority, RowBudget};
 use crate::paths::{path_filter_sql, path_filter_sql_any, path_in_scope};
 use crate::sql;
 use crate::symbols::is_module_symbol;
@@ -536,6 +537,61 @@ pub fn symbols_test_only_consumers(
     lines
 }
 
+pub fn dead_files(
+    conn: &rusqlite::Connection,
+    limit: usize,
+    include_tests: bool,
+    scope: Option<&str>,
+) -> Vec<String> {
+    let (scope_clause, scope_params) = path_filter_sql(conn, scope, "d").unwrap();
+    let sql_str = format!(
+        r#"
+        SELECT d.relative_path
+        FROM documents d
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM defn_enclosing_ranges der
+            JOIN mentions m ON m.symbol_id = der.symbol_id AND m.role != 1
+            JOIN chunks c ON m.chunk_id = c.id
+            WHERE der.document_id = d.id AND c.document_id != d.id
+        ){}
+        ORDER BY d.relative_path
+        LIMIT ?
+        "#,
+        scope_clause
+    );
+    let limit_val = (limit * 5) as i64;
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = scope_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::types::ToSql)
+        .collect();
+    params.push(&limit_val as &dyn rusqlite::types::ToSql);
+    let rows = sql::query_all(conn, &sql_str, &params).unwrap_or_default();
+
+    let mut lines = Vec::new();
+    for row in rows {
+        let path = match row.first().and_then(sql::value_to_string) {
+            Some(v) => v,
+            None => continue,
+        };
+        if !include_tests && is_test_path(&path) {
+            continue;
+        }
+        if is_generated_analyze_path(&path) {
+            continue;
+        }
+        lines.push(path);
+        if lines.len() >= limit {
+            break;
+        }
+    }
+    if lines.is_empty() {
+        vec!["(none)".to_string()]
+    } else {
+        lines
+    }
+}
+
 pub fn dead_exports(
     conn: &rusqlite::Connection,
     limit: usize,
@@ -621,4 +677,110 @@ pub fn top_coupling(
         })
         .take(limit)
         .collect()
+}
+
+fn scope_suffix(scope: Option<&str>) -> String {
+    scope.map(|s| format!(" [{}]", s)).unwrap_or_default()
+}
+
+pub fn run_all(
+    conn: &rusqlite::Connection,
+    limit: usize,
+    include_tests: bool,
+    scope: Option<&str>,
+    priorities: Option<&std::collections::HashSet<Priority>>,
+    budget: Option<&mut RowBudget>,
+    check_keys: Option<&std::collections::HashSet<String>>,
+) -> Vec<Section> {
+    let suffix = scope_suffix(scope);
+    let include = include_tests;
+    let scope_val = scope;
+    let checks = vec![
+        Check {
+            key: "cycles".to_string(),
+            priority: Priority::High,
+            title: format!("Cycles (file dependencies){}", suffix),
+            run: Box::new(move |c, l| cycles(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "unreferenced".to_string(),
+            priority: Priority::High,
+            title: format!("Unreferenced symbols (no refs){}", suffix),
+            run: Box::new(move |c, l| unreferenced_symbols(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "dead_exports".to_string(),
+            priority: Priority::High,
+            title: format!("Dead exports (no in-file or external use){}", suffix),
+            run: Box::new(move |c, l| dead_exports(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "dead_files".to_string(),
+            priority: Priority::High,
+            title: format!("Dead files (no importers){}", suffix),
+            run: Box::new(move |c, l| dead_files(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "stale_types".to_string(),
+            priority: Priority::High,
+            title: format!("Stale types (no external consumers){}", suffix),
+            run: Box::new(move |c, l| stale_types(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "same_file_only".to_string(),
+            priority: Priority::Medium,
+            title: format!("Same-file only (in-file use, not exported){}", suffix),
+            run: Box::new(move |c, l| same_file_only(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "test_only".to_string(),
+            priority: Priority::Low,
+            title: format!(
+                "Test-only consumers (index may miss same-file calls){}",
+                suffix
+            ),
+            run: Box::new(move |c, l| symbols_test_only_consumers(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "top_coupling".to_string(),
+            priority: Priority::Low,
+            title: format!("Top coupling (file pairs){}", suffix),
+            run: Box::new(move |c, l| top_coupling(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "bottlenecks".to_string(),
+            priority: Priority::Low,
+            title: format!("Bottlenecks (fan-in x fan-out){}", suffix),
+            run: Box::new(move |c, l| bottlenecks(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+        Check {
+            key: "hotspots".to_string(),
+            priority: Priority::Low,
+            title: format!("Hotspots (most referenced){}", suffix),
+            run: Box::new(move |c, l| hotspots(c, l, include, scope_val)),
+            false_positive_preface: None,
+        },
+    ];
+    let mut local_budget = RowBudget::new(limit);
+    let budget_ref = match budget {
+        Some(b) => b,
+        None => &mut local_budget,
+    };
+    run_checks(
+        checks,
+        conn,
+        limit,
+        priorities,
+        Some(budget_ref),
+        check_keys,
+    )
 }

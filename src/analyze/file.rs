@@ -555,6 +555,7 @@ pub fn run_all(
     limit: usize,
     priorities: Option<&std::collections::HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
+    check_keys: Option<&std::collections::HashSet<String>>,
 ) -> Vec<crate::analyze::common::Section> {
     let title = format!("({})", relative_path);
     let path = relative_path.to_string();
@@ -587,7 +588,7 @@ pub fn run_all(
                 let path = path.clone();
                 move |c, l| unused_imports(c, &path, l)
             }),
-            false_positive_preface: None,
+            false_positive_preface: preface_for("unused_imports").map(|s| s.to_string()),
         },
         Check {
             key: "same_file_only".to_string(),
@@ -655,5 +656,12 @@ pub fn run_all(
         Some(b) => b as &mut RowBudget,
         None => &mut local_budget,
     };
-    crate::analyze::sections::run_checks(checks, conn, limit, priorities, Some(budget_ref))
+    crate::analyze::sections::run_checks(
+        checks,
+        conn,
+        limit,
+        priorities,
+        Some(budget_ref),
+        check_keys,
+    )
 }

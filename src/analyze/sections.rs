@@ -20,19 +20,93 @@ impl Priority {
 }
 
 impl std::str::FromStr for Priority {
-    type Err = ();
+    type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "high" | "h" | "1" => Ok(Priority::High),
             "medium" | "m" | "2" => Ok(Priority::Medium),
             "low" | "l" | "3" => Ok(Priority::Low),
-            _ => Err(()),
+            _ => Err(format!(
+                "unknown analyze priority {:?} (use high, medium, low or 1/2/3)",
+                s
+            )),
         }
     }
 }
 
 const ORDER: &[Priority] = &[Priority::High, Priority::Medium, Priority::Low];
+
+pub const CHECK_KEYS: &[&str] = &[
+    "affected",
+    "bottlenecks",
+    "change_surface",
+    "consumer_files",
+    "coupling",
+    "cycles",
+    "dead_exports",
+    "dead_files",
+    "dead_in_file",
+    "def_context",
+    "dependencies",
+    "file_consumers",
+    "hotspots",
+    "imports_summary",
+    "same_file_only",
+    "stale_types",
+    "symbol_pressure",
+    "test_only",
+    "top_coupling",
+    "top_symbols",
+    "unreferenced",
+    "unused_imports",
+];
+
+pub fn parse_priorities(value: Option<&str>) -> Result<Option<HashSet<Priority>>, String> {
+    if value.is_none() || value.is_some_and(|v| v.trim().is_empty()) {
+        return Ok(None);
+    }
+    let mut out = HashSet::new();
+    for part in value.unwrap().replace(' ', "").split(',') {
+        if part.is_empty() {
+            continue;
+        }
+        out.insert(part.parse()?);
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(out))
+    }
+}
+
+pub fn parse_checks(values: Option<&[String]>) -> Result<Option<HashSet<String>>, String> {
+    if values.is_none() || values.unwrap().is_empty() {
+        return Ok(None);
+    }
+    let mut out = HashSet::new();
+    for value in values.unwrap() {
+        for part in value.replace(' ', "").split(',') {
+            if part.is_empty() {
+                continue;
+            }
+            let key = part.to_lowercase();
+            if !CHECK_KEYS.contains(&key.as_str()) {
+                let allowed = CHECK_KEYS.join(", ");
+                return Err(format!(
+                    "unknown analyze check {:?} (use {})",
+                    part, allowed
+                ));
+            }
+            out.insert(key);
+        }
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(out))
+    }
+}
 
 type CheckFn<'a> = Box<dyn Fn(&rusqlite::Connection, usize) -> Vec<String> + 'a>;
 
@@ -51,13 +125,43 @@ impl Check<'_> {
 }
 
 pub const FALSE_POSITIVE_PREFACES: &[(&str, &str)] = &[
-    ("dead_exports", "SCIP may miss dynamic loading (loadFiles, GraphQL) and default-export object members — verify with rdeps/rg before deleting."),
-    ("unreferenced", "No mentions in the index — symbols may still run via dynamic import or side-effect registration."),
-    ("same_file_only", "Referenced only in the defining file — often handlers or private helpers, not dead exports."),
-    ("stale_types", "No cross-file refs in the index — may still be used in-file or as a type-only shape."),
+    (
+        "dead_exports",
+        "SCIP may miss dynamic loading (loadFiles, GraphQL), default-export object members, and some export const arrows — verify with rdeps/rg before deleting.",
+    ),
+    (
+        "dead_files",
+        "Empty rdeps in the index. SCIP often records export const / arrow files as module-only, so named imports (routes, barrels) may not count; same for dynamic require. Confirm with rg.",
+    ),
+    (
+        "unreferenced",
+        "No mentions in the index — may still run via dynamic import, side-effect registration, or a call SCIP did not record.",
+    ),
+    (
+        "same_file_only",
+        "Referenced only in the defining file — often handlers or private helpers, or an external call SCIP missed; not necessarily a dead export.",
+    ),
+    (
+        "stale_types",
+        "No cross-file refs in the index — may still be used in-file, as a type-only import SCIP dropped, or as a structural shape.",
+    ),
     ("cycles", "Remaining cycles may be barrel re-exports; confirm before refactoring."),
-    ("dead_in_file", "SCIP may miss dynamic loading and default-export indirection — verify with rdeps/rg before deleting."),
-    ("unreferenced_in_file", "No mentions in the index — may still be used in-file via handlers or dynamic registration."),
+    (
+        "dead_in_file",
+        "SCIP may miss dynamic loading, default-export indirection, and some export const arrows — verify with rdeps/rg before deleting.",
+    ),
+    (
+        "unreferenced_in_file",
+        "No mentions in the index — may still be used in-file via handlers or dynamic registration.",
+    ),
+    (
+        "unused_imports",
+        "Import may still be a type-only use or a name SCIP did not bind — confirm before removing.",
+    ),
+    (
+        "test_only",
+        "Index may miss same-file production calls, so this can look test-only when it is not.",
+    ),
 ];
 
 pub fn preface_for(key: &str) -> Option<&'static str> {
@@ -79,10 +183,6 @@ impl RowBudget {
     pub fn exhausted(&self) -> bool {
         self.remaining == 0
     }
-
-    pub fn consume(&mut self, count: usize) {
-        self.remaining = self.remaining.saturating_sub(count);
-    }
 }
 
 pub fn run_checks<'a>(
@@ -91,10 +191,12 @@ pub fn run_checks<'a>(
     limit: usize,
     priorities: Option<&HashSet<Priority>>,
     budget: Option<&mut RowBudget>,
+    check_keys: Option<&HashSet<String>>,
 ) -> Vec<crate::analyze::common::Section> {
     let mut selected: Vec<&Check> = checks
         .iter()
         .filter(|c| priorities.map(|p| p.contains(&c.priority)).unwrap_or(true))
+        .filter(|c| check_keys.map(|k| k.contains(&c.key)).unwrap_or(true))
         .collect();
     selected.sort_by(|a, b| {
         let a_order = ORDER.iter().position(|&p| p == a.priority).unwrap_or(99);

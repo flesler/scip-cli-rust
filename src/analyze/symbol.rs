@@ -261,6 +261,8 @@ pub fn run_all(
     symbol_id: i64,
     limit: usize,
     priorities: Option<&std::collections::HashSet<Priority>>,
+    budget: Option<&mut RowBudget>,
+    check_keys: Option<&std::collections::HashSet<String>>,
 ) -> Vec<crate::analyze::common::Section> {
     let checks = vec![
         Check {
@@ -299,6 +301,17 @@ pub fn run_all(
             false_positive_preface: None,
         },
     ];
-    let mut budget = RowBudget::new(limit);
-    crate::analyze::sections::run_checks(checks, conn, limit, priorities, Some(&mut budget))
+    let mut local_budget = RowBudget::new(limit);
+    let budget_ref = match budget {
+        Some(b) => b,
+        None => &mut local_budget,
+    };
+    crate::analyze::sections::run_checks(
+        checks,
+        conn,
+        limit,
+        priorities,
+        Some(budget_ref),
+        check_keys,
+    )
 }

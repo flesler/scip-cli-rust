@@ -7,6 +7,7 @@ mod commands;
 mod config;
 mod debug;
 mod discover;
+mod exclude;
 mod indexing;
 mod merge;
 mod output;
@@ -173,6 +174,9 @@ enum Commands {
         /// Comma-separated check tiers: high, medium, low (or 1/2/3). Default: all
         #[arg(long)]
         priority: Option<String>,
+        /// Run only named analyze sections (repeatable or comma-separated)
+        #[arg(long)]
+        check: Vec<String>,
     },
     /// Force re-indexing of the current project
     Reindex {
@@ -182,6 +186,9 @@ enum Commands {
         /// Keep external library symbols without definitions (increases index size ~5x)
         #[arg(long)]
         with_external: bool,
+        /// Omit matching files from the SQLite index after conversion (repeatable)
+        #[arg(long)]
+        exclude: Vec<String>,
     },
 }
 
@@ -266,14 +273,16 @@ fn main() -> Result<()> {
             limit,
             include_tests,
             priority,
+            check,
         } => {
-            commands::analyze::main(target, path, limit, include_tests, priority)?;
+            commands::analyze::main(target, path, limit, include_tests, priority, check)?;
         }
         Commands::Reindex {
             path,
             with_external,
+            exclude,
         } => {
-            commands::reindex::main(path, with_external)?;
+            commands::reindex::main(path, with_external, exclude)?;
         }
     }
 

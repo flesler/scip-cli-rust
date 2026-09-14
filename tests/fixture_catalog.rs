@@ -25,3 +25,8 @@ pub const TYPE_OPTS: &str = "Opts";
 pub const MUTATION_AGGREGATE_FILE: &str = "src/models/MutationAggregate.ts";
 pub const TYPE_ERROR_CODE: &str = "ErrorCode";
 pub const FIELD_ERROR_CODE: &str = "errorCode";
+
+pub const EXCLUDE_SPEC_FILE: &str = "src/__tests__/fixtureOnly.spec.ts";
+pub const FN_FIXTURE_ONLY_HELPER: &str = "fixtureOnlyHelper";
+pub const DEFAULT_TEST_EXCLUDE_GLOBS: &[&str] =
+    &["**/__tests__/**", "**/*.spec.ts", "**/*.test.ts"];

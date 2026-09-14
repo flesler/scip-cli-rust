@@ -426,6 +426,14 @@ fn parity_cases() -> Vec<Case> {
             vec!["analyze", "--priority", "high", "--limit", "15"],
         ),
         Case::new(
+            "analyze_check_cycles",
+            vec!["analyze", "--check", "cycles", "--limit", "5"],
+        ),
+        Case::new(
+            "analyze_check_dead_files",
+            vec!["analyze", "--check", "dead_files", "--limit", "5"],
+        ),
+        Case::new(
             "analyze_file",
             vec!["analyze", HELPER_FILE, "--limit", "10"],
         ),

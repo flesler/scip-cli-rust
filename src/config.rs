@@ -11,6 +11,7 @@ pub struct ProjectSettings {
     pub max_heap_mb: Option<i64>,
     pub index_roots: Vec<String>,
     pub only_index_roots: bool,
+    pub exclude_globs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -21,6 +22,8 @@ struct RawConfig {
     index_roots: Option<serde_json::Value>,
     #[serde(rename = "onlyIndexRoots")]
     only_index_roots: Option<serde_json::Value>,
+    #[serde(rename = "excludeGlobs")]
+    exclude_globs: Option<serde_json::Value>,
 }
 
 pub fn load_project_config(project_root: &Path) -> anyhow::Result<ProjectSettings> {
@@ -90,10 +93,31 @@ pub fn load_project_config(project_root: &Path) -> anyhow::Result<ProjectSetting
         }
     };
 
+    let exclude_globs = match raw.exclude_globs {
+        Some(serde_json::Value::Array(arr)) => arr
+            .into_iter()
+            .map(|v| match v {
+                serde_json::Value::String(s) => Ok(s),
+                _ => Err(anyhow::anyhow!(
+                    "Invalid {}: excludeGlobs must be a string array",
+                    CONFIG_FILENAME
+                )),
+            })
+            .collect::<anyhow::Result<Vec<String>>>()?,
+        None => Vec::new(),
+        Some(_) => {
+            return Err(anyhow::anyhow!(
+                "Invalid {}: excludeGlobs must be a string array",
+                CONFIG_FILENAME
+            ));
+        }
+    };
+
     Ok(ProjectSettings {
         max_heap_mb,
         index_roots,
         only_index_roots,
+        exclude_globs,
     })
 }
 
