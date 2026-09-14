@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cache;
+use crate::paths::normalize_path_scope;
+use crate::project::Language;
 
 pub const METADATA_FILENAME: &str = "metadata.json";
 
@@ -118,6 +120,55 @@ pub fn apply_metadata_updates(
         save_metadata(project_root, &result)?;
     }
     Ok(result)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReindexOptions {
+    pub path: Vec<String>,
+    pub exclude_groups: Vec<Vec<String>>,
+    pub fresh: bool,
+}
+
+pub fn apply_reindex_metadata(
+    project_root: &Path,
+    language: Language,
+    options: &ReindexOptions,
+) -> anyhow::Result<()> {
+    if !options.path.is_empty() && language != Language::TypeScript {
+        anyhow::bail!("reindex --path is only supported for TypeScript projects");
+    }
+
+    let scope_update = if options.path.is_empty() {
+        MetadataUpdate::Unset
+    } else {
+        let mut scope_paths = Vec::new();
+        for path in &options.path {
+            let normalized = normalize_path_scope(path, project_root)?;
+            scope_paths.push(normalized);
+        }
+        eprintln!("Index scope: {}", scope_paths.join(", "));
+        eprintln!(
+            "Warning: scoped reindex replaces the cache with only these projects; run reindex --fresh to restore the full index"
+        );
+        MetadataUpdate::Set(scope_paths)
+    };
+
+    let exclude_update = if options.exclude_groups.is_empty() {
+        MetadataUpdate::Unset
+    } else {
+        let exclude_globs: Vec<String> = options
+            .exclude_groups
+            .iter()
+            .flat_map(|group| group.iter().cloned())
+            .collect();
+        if !exclude_globs.is_empty() {
+            eprintln!("Index exclude: {}", exclude_globs.join(", "));
+        }
+        MetadataUpdate::Set(exclude_globs)
+    };
+
+    apply_metadata_updates(project_root, options.fresh, scope_update, exclude_update)?;
+    Ok(())
 }
 
 #[cfg(test)]

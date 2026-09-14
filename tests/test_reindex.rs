@@ -1,5 +1,5 @@
-use scip_cli::commands::reindex::{apply_reindex_metadata, ReindexOptions};
 use scip_cli::exclude::{load_persisted_exclude_globs, save_persisted_exclude_globs};
+use scip_cli::metadata::{apply_reindex_metadata, ReindexOptions};
 use scip_cli::project::Language;
 use scip_cli::scope::{load_index_scope, save_index_scope};
 use std::fs;
